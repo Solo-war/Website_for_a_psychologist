@@ -52,6 +52,7 @@ docker compose down -v
 
 - Общий контракт API и модель данных: [`docs/mvp-contract.md`](docs/mvp-contract.md)
 - Конфигурация фронтенда: [`Psyhology/README.md`](Psyhology/README.md)
+- Миграции базы данных: управляются через `Alembic` (`backend/alembic/`), автоматически применяются при старте контейнера `backend` (`alembic upgrade head`)
 
 ## Проверка и подготовка к демонстрации
 

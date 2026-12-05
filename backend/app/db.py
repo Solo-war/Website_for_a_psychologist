@@ -90,7 +90,8 @@ def init_db(
         try:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
-            Base.metadata.create_all(bind=engine)
+            if engine.dialect.name == "sqlite":
+                Base.metadata.create_all(bind=engine)
             with SessionLocal() as db:
                 seed_demo_subject(db)
             return
