@@ -383,3 +383,29 @@ def test_compute_measurements_summary_orders_and_sums() -> None:
     assert total_errors == 1
 
 
+def test_state_mutations_request_row_lock(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.services as services_module
+
+    calls: list[bool] = []
+    original_load = services_module._load_session
+
+    def spy_load(db, session_code: str, *, for_update: bool = False):
+        calls.append(for_update)
+        return original_load(db, session_code, for_update=for_update)
+
+    monkeypatch.setattr(services_module, "_load_session", spy_load)
+    created = client.post("/api/sessions", json={}).json()
+    code = created["session_code"]
+
+    client.post(
+        f"/api/sessions/{code}/tables",
+        json={"table_number": 1, "duration_ms": 1000, "errors_count": 0},
+    )
+    client.post(f"/api/sessions/{code}/abort", json={})
+
+    assert True in calls
+
+
+

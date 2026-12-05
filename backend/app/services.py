@@ -51,7 +51,12 @@ def compute_measurements_summary(
     return items, total_duration_ms, total_errors
 
 
-def _load_session(db: Session, session_code: str) -> TestSession | None:
+def _load_session(
+    db: Session,
+    session_code: str,
+    *,
+    for_update: bool = False,
+) -> TestSession | None:
     stmt = (
         select(TestSession)
         .options(
@@ -61,6 +66,8 @@ def _load_session(db: Session, session_code: str) -> TestSession | None:
         )
         .where(TestSession.session_code == session_code)
     )
+    if for_update:
+        stmt = stmt.with_for_update(of=TestSession)
     return db.execute(stmt).unique().scalar_one_or_none()
 
 
@@ -126,7 +133,7 @@ def record_session_table(
     payload: RecordTableRequest,
 ) -> TestSession:
     """Record a single completed table measurement and complete the session on table 5."""
-    session = _load_session(db, session_code)
+    session = _load_session(db, session_code, for_update=True)
     if session is None:
         raise AppError(
             404,
@@ -184,7 +191,7 @@ def abort_test_session(
     _payload: AbortSessionRequest | None = None,
 ) -> TestSession:
     """Abort an in-progress test session."""
-    session = _load_session(db, session_code)
+    session = _load_session(db, session_code, for_update=True)
     if session is None:
         raise AppError(
             404,
