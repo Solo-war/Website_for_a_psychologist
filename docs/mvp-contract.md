@@ -1,0 +1,363 @@
+# Контракт MVP приложения «Таблицы Шульте» (срез UC-01–UC-04)
+
+Документ фиксирует единый контракт для фронтенда (`Psyhology/`), бэкенда (`backend/`) и базы данных (`db`) первого сквозного среза MVP на основе `Schulte_Use_Cases.md`.
+
+---
+
+## 1. Граница среза и правила методики
+
+- В срез входят сценарии **UC-01**, **UC-02**, **UC-03**, **UC-04**.
+- Сценарии **UC-05–UC-11** остаются для следующих этапов.
+- После запуска на чистой базе автоматически создаётся и доступен один демонстрационный испытуемый (`subject_code = "demo-subject"`).
+- Стандартный тест состоит из **5 таблиц 5 × 5** с числами от `1` до `25`.
+- Время измеряется отдельно для каждой таблицы (в миллисекундах, `duration_ms >= 0`).
+- Ошибочное нажатие увеличивает счётчик ошибок текущей таблицы (`errors_count += 1`), таймер продолжает идти, система продолжает ожидать то же целевое число.
+- Прервать тест (UC-01, А2) можно **после показа очередной таблицы до первого нажатия на любое число в ней**. После первого нажатия на число в текущей таблице кнопка прерывания блокируется до перехода к следующей таблице.
+- **Индексы ЭР, ВР и ПУ:** в материалах проекта отсутствуют подтверждённые формулы расчёта и правила округления. Расчёт по неподтверждённым формулам не выполняется; API и UI явно возвращают и отображают, что индексы недоступны (`indices.available = false`).
+
+---
+
+## 2. Состояния тестового сеанса
+
+| Код статуса | Отображаемое название | Как возникает | Доступные действия |
+|---|---|---|---|
+| `in_progress` | В процессе | Создан сеанс при старте теста (`POST /api/sessions`). | Фиксация завершённой таблицы (`POST /api/sessions/{session_code}/tables`), прерывание до первого нажатия в текущей таблице (`POST /api/sessions/{session_code}/abort`). |
+| `completed` | Завершён | Зафиксирована 5-я таблица (`table_number = 5`). | Просмотр результата в UC-02 (`GET /api/sessions/{session_code}`), сохранение протокола в UC-03 (`POST /api/protocols`). |
+| `aborted` | Прерван | Сеанс прерван пользователем в допустимой точке. | Просмотр статуса и доступных измерений (0–4 завершённых таблиц) в UC-02. Сохранение в историю недоступно (`409`). |
+
+**Правило разделения сеанса и истории:**
+- Переход в статус `completed` и открытие экрана результата (UC-02) **не создают** запись в истории (`saved_protocols`).
+- Запись в истории появляется только после успешного вызова `POST /api/protocols` (UC-03).
+
+---
+
+## 3. Модель данных PostgreSQL
+
+### 3.1. `subjects` — испытуемые
+| Поле | Тип | Ограничения | Описание |
+|---|---|---|---|
+| `id` | `SERIAL` | `PRIMARY KEY` | Стабильный внутренний идентификатор испытуемого |
+| `subject_code` | `VARCHAR(64)` | `UNIQUE NOT NULL` | Внешний код (`"demo-subject"`) |
+| `display_name` | `VARCHAR(255)` | `NOT NULL` | Отображаемое имя (`"Демонстрационный испытуемый"`) |
+| `is_demo` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Признак демонстрационного испытуемого |
+| `is_archived` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Признак архивации |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Дата создания |
+
+### 3.2. `test_sessions` — тестовые сеансы
+| Поле | Тип | Ограничения | Описание |
+|---|---|---|---|
+| `id` | `SERIAL` | `PRIMARY KEY` | Внутренний ID сеанса |
+| `session_code` | `VARCHAR(64)` | `UNIQUE NOT NULL` | Уникальный код сеанса (`SCH-<uuid4_short>`) |
+| `subject_id` | `INTEGER` | `NOT NULL REFERENCES subjects(id)` | Связь с испытуемым |
+| `status` | `VARCHAR(32)` | `NOT NULL` | `in_progress` \| `completed` \| `aborted` |
+| `mode` | `VARCHAR(32)` | `NOT NULL DEFAULT 'standard_5x5'` | Режим тестирования |
+| `conditions` | `JSONB` | `NOT NULL` | Зафиксированные при старте условия прохождения |
+| `started_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Время начала сеанса |
+| `finished_at` | `TIMESTAMPTZ` | `NULL` | Время завершения или прерывания |
+
+### 3.3. `session_table_measurements` — измерения таблиц
+| Поле | Тип | Ограничения | Описание |
+|---|---|---|---|
+| `id` | `SERIAL` | `PRIMARY KEY` | ID измерения |
+| `session_id` | `INTEGER` | `NOT NULL REFERENCES test_sessions(id) ON DELETE CASCADE` | Ссылка на сеанс |
+| `table_number` | `SMALLINT` | `NOT NULL CHECK (table_number BETWEEN 1 AND 5)` | Номер таблицы (`1..5`) |
+| `duration_ms` | `INTEGER` | `NOT NULL CHECK (duration_ms >= 0)` | Время прохождения таблицы (мс) |
+| `errors_count` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (errors_count >= 0)` | Количество ошибок в таблице |
+| `completed_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Время фиксации таблицы |
+| — | — | `UNIQUE (session_id, table_number)` | Не более одного измерения на номер таблицы |
+
+### 3.4. `saved_protocols` — сохранённые протоколы (UC-03 / UC-04)
+| Поле | Тип | Ограничения | Описание |
+|---|---|---|---|
+| `id` | `SERIAL` | `PRIMARY KEY` | ID протокола |
+| `protocol_code` | `VARCHAR(64)` | `UNIQUE NOT NULL` | Уникальный код протокола (`PRT-<uuid4_short>`) |
+| `session_id` | `INTEGER` | `UNIQUE NOT NULL REFERENCES test_sessions(id)` | Ссылка на сеанс (1 к 1) |
+| `session_code` | `VARCHAR(64)` | `UNIQUE NOT NULL` | Код сеанса (идемпотентный ключ сохранения) |
+| `subject_id` | `INTEGER` | `NOT NULL REFERENCES subjects(id)` | Связь с испытуемым |
+| `status` | `VARCHAR(32)` | `NOT NULL` | `completed` |
+| `conditions` | `JSONB` | `NOT NULL` | Условия прохождения сеанса |
+| `measurements` | `JSONB` | `NOT NULL` | Снимок массива измерений `[{table_number, duration_ms, errors_count}]` |
+| `total_duration_ms` | `INTEGER` | `NOT NULL` | Суммарное время по таблицам (мс) |
+| `total_errors` | `INTEGER` | `NOT NULL` | Суммарное число ошибок |
+| `indices` | `JSONB` | `NOT NULL` | Статус и значения ЭР, ВР, ПУ |
+| `tested_at` | `TIMESTAMPTZ` | `NOT NULL` | Время завершения теста |
+| `saved_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Время сохранения в историю |
+
+---
+
+## 4. Общие структуры JSON
+
+### `TestConditions`
+```json
+{
+  "mode": "standard_5x5",
+  "table_count": 5,
+  "grid_size": 5,
+  "font_size": "medium",
+  "contrast": "standard",
+  "show_timer": true,
+  "sound_on_error": false
+}
+```
+
+### `TableMeasurement`
+```json
+{
+  "table_number": 1,
+  "duration_ms": 24350,
+  "errors_count": 1
+}
+```
+
+### `IndicesBlock`
+```json
+{
+  "available": false,
+  "er": null,
+  "vr": null,
+  "pu": null,
+  "reason": "Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта."
+}
+```
+
+### `SessionResponse`
+```json
+{
+  "session_code": "SCH-8a1f3c9b2e10",
+  "subject": {
+    "id": 1,
+    "subject_code": "demo-subject",
+    "display_name": "Демонстрационный испытуемый",
+    "is_demo": true,
+    "is_archived": false
+  },
+  "status": "completed",
+  "status_label": "Завершён",
+  "mode": "standard_5x5",
+  "conditions": {
+    "mode": "standard_5x5",
+    "table_count": 5,
+    "grid_size": 5,
+    "font_size": "medium",
+    "contrast": "standard",
+    "show_timer": true,
+    "sound_on_error": false
+  },
+  "measurements": [
+    { "table_number": 1, "duration_ms": 24350, "errors_count": 1 },
+    { "table_number": 2, "duration_ms": 22100, "errors_count": 0 },
+    { "table_number": 3, "duration_ms": 25800, "errors_count": 2 },
+    { "table_number": 4, "duration_ms": 23400, "errors_count": 0 },
+    { "table_number": 5, "duration_ms": 21950, "errors_count": 1 }
+  ],
+  "total_duration_ms": 117600,
+  "total_errors": 4,
+  "indices": {
+    "available": false,
+    "er": null,
+    "vr": null,
+    "pu": null,
+    "reason": "Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта."
+  },
+  "is_saved": false,
+  "started_at": "2026-12-05T13:10:00Z",
+  "finished_at": "2026-12-05T13:12:00Z"
+}
+```
+
+### `ProtocolResponse`
+```json
+{
+  "protocol_code": "PRT-4d2e9a1c7f01",
+  "session_code": "SCH-8a1f3c9b2e10",
+  "subject": {
+    "id": 1,
+    "subject_code": "demo-subject",
+    "display_name": "Демонстрационный испытуемый",
+    "is_demo": true,
+    "is_archived": false
+  },
+  "status": "completed",
+  "status_label": "Завершён",
+  "conditions": {
+    "mode": "standard_5x5",
+    "table_count": 5,
+    "grid_size": 5,
+    "font_size": "medium",
+    "contrast": "standard",
+    "show_timer": true,
+    "sound_on_error": false
+  },
+  "measurements": [
+    { "table_number": 1, "duration_ms": 24350, "errors_count": 1 },
+    { "table_number": 2, "duration_ms": 22100, "errors_count": 0 },
+    { "table_number": 3, "duration_ms": 25800, "errors_count": 2 },
+    { "table_number": 4, "duration_ms": 23400, "errors_count": 0 },
+    { "table_number": 5, "duration_ms": 21950, "errors_count": 1 }
+  ],
+  "total_duration_ms": 117600,
+  "total_errors": 4,
+  "indices": {
+    "available": false,
+    "er": null,
+    "vr": null,
+    "pu": null,
+    "reason": "Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта."
+  },
+  "tested_at": "2026-12-05T13:12:00Z",
+  "saved_at": "2026-12-05T13:12:05Z"
+}
+```
+
+---
+
+## 5. Спецификация методов API
+
+Базовый префикс: `/api`.
+
+### 5.1. `GET /api/health`
+Проверка работоспособности сервера и соединения с PostgreSQL.
+- **Ответ `200 OK`:**
+```json
+{ "status": "ok", "database": "ok" }
+```
+- **Ответ `503 Service Unavailable`:** при недоступности БД.
+
+### 5.2. `GET /api/subjects/demo`
+Получить активного демонстрационного испытуемого.
+- **Ответ `200 OK`:**
+```json
+{
+  "id": 1,
+  "subject_code": "demo-subject",
+  "display_name": "Демонстрационный испытуемый",
+  "is_demo": true,
+  "is_archived": false
+}
+```
+
+### 5.3. `POST /api/sessions`
+Начать новый тестовый сеанс (UC-01).
+- **Запрос (тело опционально):**
+```json
+{ "subject_code": "demo-subject" }
+```
+- **Ответ `201 Created`:** `SessionResponse` со статусом `"in_progress"` и пустым списком `measurements`.
+
+### 5.4. `POST /api/sessions/{session_code}/tables`
+Зафиксировать прохождение одной таблицы `1..5` (UC-01).
+При фиксации таблицы № 5 статус сеанса переходит в `"completed"`.
+- **Запрос:**
+```json
+{
+  "table_number": 1,
+  "duration_ms": 24350,
+  "errors_count": 1
+}
+```
+- **Ответ `200 OK`:** обновлённый `SessionResponse`.
+- **Ошибки:** `404 SESSION_NOT_FOUND`, `409 SESSION_NOT_IN_PROGRESS`, `409 INVALID_TABLE_SEQUENCE`, `422 VALIDATION_ERROR`.
+
+### 5.5. `POST /api/sessions/{session_code}/abort`
+Прервать активный сеанс до первого нажатия на число в очередной таблице (UC-01, А2).
+- **Запрос (тело опционально):**
+```json
+{ "current_table_number": 4 }
+```
+- **Ответ `200 OK`:** обновлённый `SessionResponse` со статусом `"aborted"`, `status_label: "Прерван"` и доступными измерениями завершённых таблиц.
+- **Ошибки:** `404 SESSION_NOT_FOUND`, `409 SESSION_NOT_IN_PROGRESS`.
+
+### 5.6. `GET /api/sessions/{session_code}`
+Получить текущий сеанс для просмотра результата (UC-02).
+- **Ответ `200 OK`:** `SessionResponse`.
+- **Ошибки:** `404 SESSION_NOT_FOUND`.
+
+### 5.7. `POST /api/protocols`
+Сохранить завершённый сеанс в историю (UC-03). Повторный запрос с тем же `session_code` идемпотентен (А3).
+- **Запрос:**
+```json
+{ "session_code": "SCH-8a1f3c9b2e10" }
+```
+- **Ответ `201 Created`** (первое сохранение) или **`200 OK`** (повторное сохранение с тем же `session_code`):
+```json
+{
+  "created": true,
+  "message": "Результат сохранён",
+  "protocol": { "...": "ProtocolResponse" }
+}
+```
+- **Ошибки:** `404 SESSION_NOT_FOUND`, `409 SESSION_NOT_COMPLETED` (для `aborted` или `in_progress`).
+
+### 5.8. `GET /api/protocols`
+Получить список сохранённых завершённых протоколов испытуемого (UC-04), отсортированный по убыванию `saved_at`.
+- **Параметры query:** `subject_code` (опционально, по умолчанию `"demo-subject"`).
+- **Ответ `200 OK`:**
+```json
+{
+  "subject": {
+    "id": 1,
+    "subject_code": "demo-subject",
+    "display_name": "Демонстрационный испытуемый",
+    "is_demo": true,
+    "is_archived": false
+  },
+  "items": [
+    {
+      "protocol_code": "PRT-4d2e9a1c7f01",
+      "session_code": "SCH-8a1f3c9b2e10",
+      "status": "completed",
+      "status_label": "Завершён",
+      "total_duration_ms": 117600,
+      "total_errors": 4,
+      "tables_completed": 5,
+      "tested_at": "2026-12-05T13:12:00Z",
+      "saved_at": "2026-12-05T13:12:05Z"
+    }
+  ]
+}
+```
+- При пустой истории `items: []` (UC-04 А1).
+
+### 5.9. `GET /api/protocols/{session_code}`
+Получить подробный сохранённый протокол по `session_code` (UC-04).
+- **Ответ `200 OK`:** `ProtocolResponse`.
+- **Ошибки:** `404 PROTOCOL_NOT_FOUND`.
+
+---
+
+## 6. Формат ошибок API
+
+Все предсказуемые ошибки возвращаются в едином формате:
+```json
+{
+  "error": {
+    "code": "SESSION_NOT_COMPLETED",
+    "message": "Сохранение доступно только для завершённого сеанса: показатели полной серии отсутствуют."
+  }
+}
+```
+
+| HTTP-код | `error.code` | Когда возникает |
+|---|---|---|
+| `404` | `SUBJECT_NOT_FOUND` | Испытуемый с таким `subject_code` не найден |
+| `404` | `SESSION_NOT_FOUND` | Сеанс с таким `session_code` не найден |
+| `404` | `PROTOCOL_NOT_FOUND` | Сохранённый протокол с таким `session_code` не найден |
+| `409` | `SUBJECT_ARCHIVED` | Попытка начать тест для архивного испытуемого |
+| `409` | `SESSION_NOT_IN_PROGRESS` | Попытка записать таблицу или прервать уже завершённый/прерванный сеанс |
+| `409` | `INVALID_TABLE_SEQUENCE` | Нарушена последовательность номеров таблиц (`1..5`) |
+| `409` | `SESSION_NOT_COMPLETED` | Попытка сохранить в историю сеанс со статусом `in_progress` или `aborted` (UC-03, А2) |
+| `422` | `VALIDATION_ERROR` | Некорректные входные данные (например, `duration_ms < 0` или `table_number` вне `1..5`) |
+| `500` / `503` | `INTERNAL_ERROR` / `DATABASE_UNAVAILABLE` | Ошибка сервера или БД |
+
+---
+
+## 7. Критерии приёмки первого среза
+
+1. После `docker compose up --build` на чистой БД доступна страница приложения и работает `GET /api/health` и `GET /api/subjects/demo`.
+2. При пустой БД история (UC-04) отображает сообщение **«История пуста»**.
+3. В UC-01 испытуемый проходит 5 таблиц 5 × 5, ошибочные нажатия увеличивают счётчик ошибок без сброса ожидаемого числа, время измеряется раздельно для каждой таблицы.
+4. До первого нажатия на число в текущей таблице доступно прерывание теста (UC-01, А2); после первого нажатия на число прерывание в этой таблице недоступно. При прерывании перед первым нажатием на 4-й таблице UC-02 показывает статус **«Прерван»** и 3 измерения завершённых таблиц.
+5. В UC-02 экран результата показывает статус, времена и ошибки по завершённым таблицам, график времени по таблицам, а также сообщение о недоступности индексов ЭР, ВР и ПУ.
+6. До нажатия **«Сохранить»** завершённый сеанс отсутствует в истории (UC-04).
+7. По кнопке **«Сохранить»** (UC-03) протокол записывается в PostgreSQL и появляется сообщение **«Результат сохранён»**. Повторный вызов сохранения с тем же `session_code` возвращает тот же протокол без создания дубликата в БД.
+8. После `docker compose down && docker compose up -d` (с сохранением тома PostgreSQL) сохранённый протокол по-прежнему открывается из истории (UC-04).
