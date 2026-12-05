@@ -366,3 +366,18 @@ def test_health_returns_503_when_db_unavailable(client: TestClient) -> None:
     finally:
         main_module.app.dependency_overrides.clear()
 
+
+def test_compute_measurements_summary_orders_and_sums() -> None:
+    from app.models import SessionTableMeasurement
+    from app.services import compute_measurements_summary
+
+    raw = [
+        SessionTableMeasurement(table_number=2, duration_ms=2000, errors_count=1),
+        SessionTableMeasurement(table_number=1, duration_ms=1500, errors_count=0),
+    ]
+    ordered, total_ms, total_errors = compute_measurements_summary(raw)
+    assert [m.table_number for m in ordered] == [1, 2]
+    assert total_ms == 3500
+    assert total_errors == 1
+
+

@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from app.db import DEMO_SUBJECT_CODE
+from app.errors import AppError
+from app.models import SavedProtocol, SessionTableMeasurement, Subject, TestSession
+from app.schemas import (
+    AbortSessionRequest,
+    IndicesBlock,
+    RecordTableRequest,
+    TableMeasurement,
+    TestConditions,
+)
+
+
+def utcnow() -> datetime:
+    """Return current UTC timestamp."""
+    return datetime.now(timezone.utc)
+
+
+def ensure_utc(dt: datetime | None) -> datetime | None:
+    """Normalize naive or tz-aware datetime to UTC."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def compute_measurements_summary(
+    measurements: list[SessionTableMeasurement],
+) -> tuple[list[TableMeasurement], int, int]:
+    """Order measurements by table_number and compute total duration and errors."""
+    ordered = sorted(measurements, key=lambda item: item.table_number)
+    items = [
+        TableMeasurement(
+            table_number=item.table_number,
+            duration_ms=item.duration_ms,
+            errors_count=item.errors_count,
+        )
+        for item in ordered
+    ]
+    total_duration_ms = sum(item.duration_ms for item in items)
+    total_errors = sum(item.errors_count for item in items)
+    return items, total_duration_ms, total_errors
+
+
+def _load_session(db: Session, session_code: str) -> TestSession | None:
+    stmt = (
+        select(TestSession)
+        .options(
+            joinedload(TestSession.subject),
+            joinedload(TestSession.measurements),
+            joinedload(TestSession.saved_protocol),
+        )
+        .where(TestSession.session_code == session_code)
+    )
+    return db.execute(stmt).unique().scalar_one_or_none()
+
+
+def _load_protocol(db: Session, session_code: str) -> SavedProtocol | None:
+    stmt = (
+        select(SavedProtocol)
+        .options(joinedload(SavedProtocol.subject))
+        .where(SavedProtocol.session_code == session_code)
+    )
+    return db.execute(stmt).scalar_one_or_none()
+
+
+def get_active_demo_subject(db: Session) -> Subject:
+    """Return the active demo subject or raise SUBJECT_NOT_FOUND."""
+    subject = db.scalar(
+        select(Subject).where(
+            Subject.subject_code == DEMO_SUBJECT_CODE,
+            Subject.is_archived.is_(False),
+        )
+    )
+    if subject is None:
+        raise AppError(404, "SUBJECT_NOT_FOUND", "Демонстрационный испытуемый не найден.")
+    return subject
+
+
+def create_test_session(db: Session, subject_code: str) -> TestSession:
+    """Create a new in-progress Schulte test session for an active subject."""
+    subject = db.scalar(select(Subject).where(Subject.subject_code == subject_code))
+    if subject is None:
+        raise AppError(
+            404,
+            "SUBJECT_NOT_FOUND",
+            f"Испытуемый с кодом '{subject_code}' не найден.",
+        )
+    if subject.is_archived:
+        raise AppError(
+            409,
+            "SUBJECT_ARCHIVED",
+            f"Невозможно начать тест: испытуемый '{subject_code}' архивирован.",
+        )
+
+    conditions = TestConditions()
+    session = TestSession(
+        session_code=f"SCH-{uuid4().hex[:12]}",
+        subject_id=subject.id,
+        status="in_progress",
+        mode=conditions.mode,
+        conditions=conditions.model_dump(),
+        started_at=utcnow(),
+        finished_at=None,
+    )
+    db.add(session)
+    db.commit()
+
+    loaded = _load_session(db, session.session_code)
+    assert loaded is not None
+    return loaded
+
+
+def record_session_table(
+    db: Session,
+    session_code: str,
+    payload: RecordTableRequest,
+) -> TestSession:
+    """Record a single completed table measurement and complete the session on table 5."""
+    session = _load_session(db, session_code)
+    if session is None:
+        raise AppError(
+            404,
+            "SESSION_NOT_FOUND",
+            f"Сеанс '{session_code}' не найден.",
+        )
+    if session.status != "in_progress":
+        raise AppError(
+            409,
+            "SESSION_NOT_IN_PROGRESS",
+            "Нельзя зафиксировать таблицу: сеанс уже завершён или прерван.",
+        )
+
+    expected_table_number = len(session.measurements) + 1
+    if expected_table_number > 5 or payload.table_number != expected_table_number:
+        raise AppError(
+            409,
+            "INVALID_TABLE_SEQUENCE",
+            f"Нарушена последовательность таблиц: ожидается таблица № {expected_table_number}, получена № {payload.table_number}.",
+        )
+
+    now = utcnow()
+    measurement = SessionTableMeasurement(
+        session_id=session.id,
+        table_number=payload.table_number,
+        duration_ms=payload.duration_ms,
+        errors_count=payload.errors_count,
+        completed_at=now,
+    )
+    db.add(measurement)
+
+    if payload.table_number == 5:
+        session.status = "completed"
+        session.finished_at = now
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError(
+            409,
+            "INVALID_TABLE_SEQUENCE",
+            "Нарушена последовательность номеров таблиц: таблица уже зафиксирована.",
+        ) from exc
+
+    db.expire_all()
+    loaded = _load_session(db, session_code)
+    assert loaded is not None
+    return loaded
+
+
+def abort_test_session(
+    db: Session,
+    session_code: str,
+    _payload: AbortSessionRequest | None = None,
+) -> TestSession:
+    """Abort an in-progress test session."""
+    session = _load_session(db, session_code)
+    if session is None:
+        raise AppError(
+            404,
+            "SESSION_NOT_FOUND",
+            f"Сеанс '{session_code}' не найден.",
+        )
+    if session.status != "in_progress":
+        raise AppError(
+            409,
+            "SESSION_NOT_IN_PROGRESS",
+            "Нельзя прервать сеанс: он уже завершён или прерван.",
+        )
+
+    session.status = "aborted"
+    session.finished_at = utcnow()
+    db.commit()
+
+    db.expire_all()
+    loaded = _load_session(db, session_code)
+    assert loaded is not None
+    return loaded
+
+
+def get_test_session(db: Session, session_code: str) -> TestSession:
+    """Return an existing test session or raise SESSION_NOT_FOUND."""
+    session = _load_session(db, session_code)
+    if session is None:
+        raise AppError(
+            404,
+            "SESSION_NOT_FOUND",
+            f"Сеанс '{session_code}' не найден.",
+        )
+    return session
+
+
+def save_session_protocol(db: Session, session_code: str) -> tuple[bool, SavedProtocol]:
+    """Idempotently save a completed session into saved_protocols."""
+    session = _load_session(db, session_code)
+    if session is None:
+        raise AppError(
+            404,
+            "SESSION_NOT_FOUND",
+            f"Сеанс '{session_code}' не найден.",
+        )
+    if session.status != "completed":
+        raise AppError(
+            409,
+            "SESSION_NOT_COMPLETED",
+            "Сохранение доступно только для завершённого сеанса: показатели полной серии отсутствуют.",
+        )
+
+    existing = _load_protocol(db, session.session_code)
+    if existing is not None:
+        return False, existing
+
+    ordered_items, total_duration_ms, total_errors = compute_measurements_summary(
+        session.measurements
+    )
+    measurements_snapshot = [item.model_dump() for item in ordered_items]
+    now = utcnow()
+
+    protocol = SavedProtocol(
+        protocol_code=f"PRT-{uuid4().hex[:12]}",
+        session_id=session.id,
+        session_code=session.session_code,
+        subject_id=session.subject_id,
+        status="completed",
+        conditions=TestConditions.model_validate(session.conditions).model_dump(),
+        measurements=measurements_snapshot,
+        total_duration_ms=total_duration_ms,
+        total_errors=total_errors,
+        indices=IndicesBlock().model_dump(),
+        tested_at=ensure_utc(session.finished_at) or now,
+        saved_at=now,
+    )
+    db.add(protocol)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing_after_race = _load_protocol(db, session.session_code)
+        if existing_after_race is None:
+            raise
+        return False, existing_after_race
+
+    loaded_protocol = _load_protocol(db, session.session_code)
+    assert loaded_protocol is not None
+    return True, loaded_protocol
+
+
+def list_subject_protocols(db: Session, subject_code: str) -> tuple[Subject, list[SavedProtocol]]:
+    """Return subject and all saved protocols ordered from newest to oldest."""
+    subject = db.scalar(select(Subject).where(Subject.subject_code == subject_code))
+    if subject is None:
+        raise AppError(
+            404,
+            "SUBJECT_NOT_FOUND",
+            f"Испытуемый с кодом '{subject_code}' не найден.",
+        )
+
+    protocols = list(
+        db.scalars(
+            select(SavedProtocol)
+            .where(SavedProtocol.subject_id == subject.id)
+            .order_by(SavedProtocol.saved_at.desc(), SavedProtocol.id.desc())
+        ).all()
+    )
+    return subject, protocols
+
+
+def get_saved_protocol(db: Session, session_code: str) -> SavedProtocol:
+    """Return a saved protocol by session_code or raise PROTOCOL_NOT_FOUND."""
+    protocol = _load_protocol(db, session_code)
+    if protocol is None:
+        raise AppError(
+            404,
+            "PROTOCOL_NOT_FOUND",
+            f"Сохранённый протокол для сеанса '{session_code}' не найден.",
+        )
+    return protocol
