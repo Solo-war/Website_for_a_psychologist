@@ -191,9 +191,16 @@ def save_protocol(
 @api_router.get("/protocols", response_model=ProtocolListResponse)
 def list_protocols(
     subject_code: str = Query(default=DEMO_SUBJECT_CODE),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> ProtocolListResponse:
-    subject, protocols = list_subject_protocols(db, subject_code)
+    subject, total, protocols = list_subject_protocols(
+        db,
+        subject_code,
+        limit=limit,
+        offset=offset,
+    )
     items = [
         ProtocolListItem(
             protocol_code=item.protocol_code,
@@ -210,6 +217,9 @@ def list_protocols(
     ]
     return ProtocolListResponse(
         subject=SubjectResponse.model_validate(subject),
+        total=total,
+        limit=limit,
+        offset=offset,
         items=items,
     )
 

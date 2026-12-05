@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -286,8 +286,14 @@ def save_session_protocol(db: Session, session_code: str) -> tuple[bool, SavedPr
     return True, loaded_protocol
 
 
-def list_subject_protocols(db: Session, subject_code: str) -> tuple[Subject, list[SavedProtocol]]:
-    """Return subject and all saved protocols ordered from newest to oldest."""
+def list_subject_protocols(
+    db: Session,
+    subject_code: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[Subject, int, list[SavedProtocol]]:
+    """Return subject, total count, and paginated saved protocols ordered newest-first."""
     subject = db.scalar(select(Subject).where(Subject.subject_code == subject_code))
     if subject is None:
         raise AppError(
@@ -296,14 +302,19 @@ def list_subject_protocols(db: Session, subject_code: str) -> tuple[Subject, lis
             f"Испытуемый с кодом '{subject_code}' не найден.",
         )
 
+    total = db.scalar(
+        select(func.count(SavedProtocol.id)).where(SavedProtocol.subject_id == subject.id)
+    )
     protocols = list(
         db.scalars(
             select(SavedProtocol)
             .where(SavedProtocol.subject_id == subject.id)
             .order_by(SavedProtocol.saved_at.desc(), SavedProtocol.id.desc())
+            .limit(limit)
+            .offset(offset)
         ).all()
     )
-    return subject, protocols
+    return subject, int(total or 0), protocols
 
 
 def get_saved_protocol(db: Session, session_code: str) -> SavedProtocol:

@@ -415,5 +415,21 @@ def test_abort_records_current_table_number(client: TestClient) -> None:
     assert resp.json()["aborted_at_table_number"] == 3
 
 
+def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
+    for _ in range(3):
+        code = client.post("/api/sessions", json={}).json()["session_code"]
+        _complete_all_tables(client, code)
+        assert client.post("/api/protocols", json={"session_code": code}).status_code == 201
+
+    page = client.get("/api/protocols?limit=2&offset=1")
+    assert page.status_code == 200
+    body = page.json()
+    assert body["total"] == 3
+    assert body["limit"] == 2
+    assert body["offset"] == 1
+    assert len(body["items"]) == 2
+
+
+
 
 

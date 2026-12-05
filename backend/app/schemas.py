@@ -153,4 +153,7 @@ class ProtocolListResponse(BaseModel):
     """Saved protocols list response for a subject (UC-04)."""
 
     subject: SubjectResponse
+    total: int
+    limit: int
+    offset: int
     items: list[ProtocolListItem]

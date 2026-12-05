@@ -170,9 +170,14 @@ export function saveProtocol(sessionCode) {
 /**
  * Fetches saved protocol summaries for a subject (UC-04).
  * @param {string} [subjectCode]
+ * @param {{ limit?: number, offset?: number }} [options]
  */
-export function getProtocols(subjectCode = 'demo-subject') {
-  const query = new URLSearchParams({ subject_code: subjectCode })
+export function getProtocols(subjectCode = 'demo-subject', { limit = 50, offset = 0 } = {}) {
+  const query = new URLSearchParams({
+    subject_code: subjectCode,
+    limit: String(limit),
+    offset: String(offset),
+  })
   return request(`/api/protocols?${query.toString()}`, {
     method: 'GET',
   })
