@@ -54,6 +54,14 @@ docker compose down -v
 - Конфигурация фронтенда: [`Psyhology/README.md`](Psyhology/README.md)
 - Миграции базы данных: управляются через `Alembic` (`backend/alembic/`), автоматически применяются при старте контейнера `backend` (`alembic upgrade head`)
 
+> **Обновление существующей БД (созданной до внедрения Alembic):** если в томе `postgres_data` уже есть таблицы, но отсутствует `alembic_version`, выполните либо полный сброс (`docker compose down -v && docker compose up --build -d`), либо зафиксируйте базовую схему перед обновлением:
+> ```bash
+> docker compose up -d db
+> docker compose run --rm --no-deps backend alembic stamp 0001_initial_schema
+> docker compose up --build -d
+> ```
+> Не используйте `alembic stamp head` на старой схеме — это пропустит миграцию `0002_add_aborted_at_table_number`.
+
 ## Проверка и подготовка к демонстрации
 
 Сброс базы в чистое состояние перед показом (удаляет том `postgres_data` и пересоздаёт демонстрационного испытуемого):

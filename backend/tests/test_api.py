@@ -43,6 +43,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     if test_db_url.startswith("postgresql"):
         db_module.Base.metadata.drop_all(bind=test_engine)
+        db_module.Base.metadata.create_all(bind=test_engine)
 
     with TestClient(main_module.app) as test_client:
         yield test_client

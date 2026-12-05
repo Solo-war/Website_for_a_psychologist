@@ -147,7 +147,17 @@ def record_session_table(
             "Нельзя зафиксировать таблицу: сеанс уже завершён или прерван.",
         )
 
-    expected_table_number = len(session.measurements) + 1
+    # Query measurements in a separate statement after acquiring the row lock so
+    # PostgreSQL READ COMMITTED sees measurements committed before lock release.
+    recorded_count = (
+        db.scalar(
+            select(func.count(SessionTableMeasurement.id)).where(
+                SessionTableMeasurement.session_id == session.id
+            )
+        )
+        or 0
+    )
+    expected_table_number = recorded_count + 1
     if expected_table_number > 5 or payload.table_number != expected_table_number:
         raise AppError(
             409,
