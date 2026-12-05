@@ -306,7 +306,9 @@ def test_save_protocol_handles_unique_constraint_race(
     assert first.status_code == 201
     expected_protocol_code = first.json()["protocol"]["protocol_code"]
 
-    original_load_protocol = main_module._load_protocol
+    import app.services as services_module
+
+    original_load_protocol = services_module._load_protocol
     calls = {"count": 0}
 
     def fake_load_protocol(db, code):
@@ -315,7 +317,7 @@ def test_save_protocol_handles_unique_constraint_race(
             return None
         return original_load_protocol(db, code)
 
-    monkeypatch.setattr(main_module, "_load_protocol", fake_load_protocol)
+    monkeypatch.setattr(services_module, "_load_protocol", fake_load_protocol)
 
     race_resp = client.post("/api/protocols", json={"session_code": session_code})
     assert race_resp.status_code == 200
