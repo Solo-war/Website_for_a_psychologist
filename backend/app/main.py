@@ -63,6 +63,7 @@ def _build_session_response(session: TestSession) -> SessionResponse:
         is_saved=session.saved_protocol is not None,
         started_at=ensure_utc(session.started_at) or utcnow(),
         finished_at=ensure_utc(session.finished_at),
+        aborted_at_table_number=session.aborted_at_table_number,
     )
 
 

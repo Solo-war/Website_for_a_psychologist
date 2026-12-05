@@ -74,6 +74,7 @@ class SessionResponse(BaseModel):
     is_saved: bool
     started_at: datetime
     finished_at: datetime | None
+    aborted_at_table_number: int | None = None
 
 
 class ProtocolResponse(BaseModel):

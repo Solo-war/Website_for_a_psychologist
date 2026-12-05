@@ -408,4 +408,12 @@ def test_state_mutations_request_row_lock(
     assert True in calls
 
 
+def test_abort_records_current_table_number(client: TestClient) -> None:
+    code = client.post("/api/sessions", json={}).json()["session_code"]
+    resp = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
+    assert resp.status_code == 200
+    assert resp.json()["aborted_at_table_number"] == 3
+
+
+
 

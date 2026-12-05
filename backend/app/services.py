@@ -188,7 +188,7 @@ def record_session_table(
 def abort_test_session(
     db: Session,
     session_code: str,
-    _payload: AbortSessionRequest | None = None,
+    payload: AbortSessionRequest | None = None,
 ) -> TestSession:
     """Abort an in-progress test session."""
     session = _load_session(db, session_code, for_update=True)
@@ -207,6 +207,9 @@ def abort_test_session(
 
     session.status = "aborted"
     session.finished_at = utcnow()
+    session.aborted_at_table_number = (
+        payload.current_table_number if payload is not None else None
+    )
     db.commit()
 
     db.expire_all()

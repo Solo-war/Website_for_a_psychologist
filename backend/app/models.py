@@ -73,6 +73,7 @@ class TestSession(Base):
         DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now()
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    aborted_at_table_number: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     subject: Mapped[Subject] = relationship(back_populates="sessions")
     measurements: Mapped[list[SessionTableMeasurement]] = relationship(
