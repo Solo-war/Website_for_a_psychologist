@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import unittest
 import urllib.request
+from typing import Callable, Mapping
 
 from playwright.sync_api import Page, sync_playwright
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://localhost:5173").rstrip("/")
+_SESSION_CODE_RE = re.compile(r"^SCH-[a-f0-9]+$")
 
 
 def api_get(path: str) -> dict:
@@ -16,11 +19,55 @@ def api_get(path: str) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def build_cleanup_sql(session_codes: list[str]) -> str:
+    for code in session_codes:
+        if not _SESSION_CODE_RE.fullmatch(code):
+            raise ValueError(f"Invalid session_code for cleanup: {code!r}")
+    codes_sql = ", ".join(f"'{code}'" for code in session_codes)
+    return (
+        f"DELETE FROM saved_protocols WHERE session_code IN ({codes_sql}); "
+        f"DELETE FROM test_sessions WHERE session_code IN ({codes_sql});"
+    )
+
+
+def run_db_cleanup(
+    session_codes: list[str],
+    env: Mapping[str, str] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> None:
+    if not session_codes:
+        return
+    env_map = env if env is not None else os.environ
+    pg_user = env_map.get("POSTGRES_USER", "schulte")
+    pg_db = env_map.get("POSTGRES_DB", "schulte")
+    sql = build_cleanup_sql(session_codes)
+    cmd = [
+        "docker",
+        "compose",
+        "exec",
+        "-T",
+        "db",
+        "psql",
+        "-U",
+        pg_user,
+        "-d",
+        pg_db,
+        "-c",
+        sql,
+    ]
+    result = runner(cmd, check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"E2E DB cleanup failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
+
+
 class MvpAcceptanceE2ETest(unittest.TestCase):
-    created_sessions: list[str] = []
+    created_sessions: list[str]
 
     @classmethod
     def setUpClass(cls) -> None:
+        cls.created_sessions = []
         cls._playwright = sync_playwright().start()
         cls._browser = cls._playwright.chromium.launch(headless=True)
 
@@ -34,30 +81,7 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
                 cls._playwright.stop()
 
         if os.environ.get("E2E_CLEANUP_DB", "1") == "1" and cls.created_sessions:
-            codes_sql = ", ".join(f"'{code}'" for code in cls.created_sessions)
-            sql = (
-                f"DELETE FROM saved_protocols WHERE session_code IN ({codes_sql}); "
-                f"DELETE FROM test_sessions WHERE session_code IN ({codes_sql});"
-            )
-            subprocess.run(
-                [
-                    "docker",
-                    "compose",
-                    "exec",
-                    "-T",
-                    "db",
-                    "psql",
-                    "-U",
-                    "schulte",
-                    "-d",
-                    "schulte",
-                    "-c",
-                    sql,
-                ],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            run_db_cleanup(cls.created_sessions)
 
     def _new_monitored_page(self) -> tuple[Page, list[str], list[str], list[str]]:
         page = self._browser.new_page()
@@ -195,8 +219,13 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             page.get_by_test_id("save-confirmation").wait_for()
             self.assertIn("Результат сохранён", page.get_by_test_id("save-confirmation").inner_text())
 
-            page.get_by_test_id("save-protocol-btn").click()
-            page.wait_for_timeout(300)
+            with page.expect_response(
+                lambda r: r.url.endswith("/api/protocols") and r.request.method == "POST"
+            ) as repeat_resp_info:
+                page.get_by_test_id("save-protocol-btn").click()
+            repeat_resp = repeat_resp_info.value
+            self.assertEqual(repeat_resp.status, 200)
+            self.assertFalse(repeat_resp.json()["created"])
             protocols_after = api_get("/api/protocols")
             matching = [item for item in protocols_after["items"] if item["session_code"] == session_code]
             self.assertEqual(len(matching), 1)
