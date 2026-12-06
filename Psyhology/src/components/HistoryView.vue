@@ -28,8 +28,7 @@ async function loadProtocols() {
   listError.value = ''
 
   try {
-    const subjectCode = props.subject?.subject_code || 'demo-subject'
-    const data = await getProtocols(subjectCode)
+    const data = await getProtocols()
     items.value = Array.isArray(data?.items) ? data.items : []
     historySubject.value = data?.subject || props.subject
   } catch (err) {
@@ -104,7 +103,7 @@ defineExpose({
               <strong>{{
                 selectedProtocol.subject?.display_name ||
                 historySubject?.display_name ||
-                'Демонстрационный испытуемый'
+                'Пациент'
               }}</strong>
             </span>
           </div>
@@ -135,7 +134,7 @@ defineExpose({
             <strong>{{
               historySubject?.display_name ||
               subject?.display_name ||
-              'Демонстрационный испытуемый'
+              'Пациент'
             }}</strong>
           </p>
         </div>

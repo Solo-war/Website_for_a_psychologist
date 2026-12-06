@@ -15,6 +15,16 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorizedHandler = null
+
+/**
+ * Registers a callback invoked when any authenticated API call returns HTTP 401.
+ * @param {(() => void) | null} fn
+ */
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === 'function' ? fn : null
+}
+
 /**
  * Performs an HTTP request against the `/api` backend and parses JSON responses.
  *
@@ -36,6 +46,7 @@ async function request(path, options = {}) {
   let response
   try {
     response = await fetch(path, {
+      credentials: 'same-origin',
       ...fetchOptions,
       headers,
     })
@@ -76,6 +87,15 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      path !== '/api/auth/login' &&
+      path !== '/api/auth/me' &&
+      unauthorizedHandler
+    ) {
+      unauthorizedHandler()
+    }
+
     const errorMessage =
       data?.error?.message ||
       data?.detail ||
@@ -102,21 +122,37 @@ export function getHealth() {
 }
 
 /**
- * Fetches the active demo subject.
- * @returns {Promise<{ id: number, subject_code: string, display_name: string, is_demo: boolean, is_archived: boolean }>}
+ * Authenticates a user (patient or admin) with username and password.
+ * @param {string} username
+ * @param {string} password
  */
-export function getDemoSubject() {
-  return request('/api/subjects/demo', { method: 'GET' })
+export function login(username, password) {
+  return request('/api/auth/login', {
+    method: 'POST',
+    json: { username, password },
+  })
 }
 
 /**
- * Starts a new Schulte test session (UC-01).
- * @param {string} [subjectCode]
+ * Logs out the current user and clears session cookie.
  */
-export function createSession(subjectCode = 'demo-subject') {
+export function logout() {
+  return request('/api/auth/logout', { method: 'POST' })
+}
+
+/**
+ * Fetches the currently authenticated user and optional linked subject.
+ */
+export function getMe() {
+  return request('/api/auth/me', { method: 'GET' })
+}
+
+/**
+ * Starts a new Schulte test session for the authenticated patient (UC-01).
+ */
+export function createSession() {
   return request('/api/sessions', {
     method: 'POST',
-    json: { subject_code: subjectCode },
   })
 }
 
@@ -168,13 +204,11 @@ export function saveProtocol(sessionCode) {
 }
 
 /**
- * Fetches saved protocol summaries for a subject (UC-04).
- * @param {string} [subjectCode]
+ * Fetches saved protocol summaries for the authenticated patient (UC-04).
  * @param {{ limit?: number, offset?: number }} [options]
  */
-export function getProtocols(subjectCode = 'demo-subject', { limit = 50, offset = 0 } = {}) {
+export function getProtocols({ limit = 50, offset = 0 } = {}) {
   const query = new URLSearchParams({
-    subject_code: subjectCode,
     limit: String(limit),
     offset: String(offset),
   })
@@ -189,6 +223,93 @@ export function getProtocols(subjectCode = 'demo-subject', { limit = 50, offset 
  */
 export function getProtocol(sessionCode) {
   return request(`/api/protocols/${encodeURIComponent(sessionCode)}`, {
+    method: 'GET',
+  })
+}
+
+/**
+ * Lists patients for the psychologist admin cabinet (UC-08).
+ * @param {{ includeArchived?: boolean, search?: string }} [options]
+ */
+export function listAdminPatients({ includeArchived = true, search = '' } = {}) {
+  const query = new URLSearchParams({
+    include_archived: String(includeArchived),
+  })
+  if (search && search.trim()) {
+    query.set('search', search.trim())
+  }
+  return request(`/api/admin/patients?${query.toString()}`, { method: 'GET' })
+}
+
+/**
+ * Creates a patient account (UC-08).
+ * @param {{ display_name: string, username: string, password: string }} payload
+ */
+export function createAdminPatient(payload) {
+  return request('/api/admin/patients', {
+    method: 'POST',
+    json: payload,
+  })
+}
+
+/**
+ * Updates patient display_name and/or username (UC-08).
+ * @param {string} subjectCode
+ * @param {{ display_name?: string, username?: string }} payload
+ */
+export function updateAdminPatient(subjectCode, payload) {
+  return request(`/api/admin/patients/${encodeURIComponent(subjectCode)}`, {
+    method: 'PATCH',
+    json: payload,
+  })
+}
+
+/**
+ * Resets a patient's password and revokes active sessions (UC-08).
+ * @param {string} subjectCode
+ * @param {string} password
+ */
+export function resetAdminPatientPassword(subjectCode, password) {
+  return request(`/api/admin/patients/${encodeURIComponent(subjectCode)}/password`, {
+    method: 'POST',
+    json: { password },
+  })
+}
+
+/**
+ * Archives or restores a patient account (UC-08).
+ * @param {string} subjectCode
+ * @param {boolean} isArchived
+ */
+export function setAdminPatientArchived(subjectCode, isArchived) {
+  return request(`/api/admin/patients/${encodeURIComponent(subjectCode)}/archive`, {
+    method: 'POST',
+    json: { is_archived: isArchived },
+  })
+}
+
+/**
+ * Fetches saved protocols of a chosen patient for psychologist review (UC-09).
+ * @param {string} subjectCode
+ * @param {{ limit?: number, offset?: number }} [options]
+ */
+export function getAdminPatientProtocols(subjectCode, { limit = 50, offset = 0 } = {}) {
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  })
+  return request(
+    `/api/admin/patients/${encodeURIComponent(subjectCode)}/protocols?${query.toString()}`,
+    { method: 'GET' },
+  )
+}
+
+/**
+ * Fetches detailed saved protocol by session_code for psychologist review (UC-09).
+ * @param {string} sessionCode
+ */
+export function getAdminProtocol(sessionCode) {
+  return request(`/api/admin/protocols/${encodeURIComponent(sessionCode)}`, {
     method: 'GET',
   })
 }

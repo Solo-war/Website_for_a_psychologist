@@ -1,30 +1,73 @@
 <script setup>
-import { onMounted, ref } from 'vue'
-import { getDemoSubject } from '@/api/client'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { getMe, logout, setUnauthorizedHandler } from '@/api/client'
 import HistoryView from '@/components/HistoryView.vue'
+import LoginView from '@/components/LoginView.vue'
 import ResultView from '@/components/ResultView.vue'
 import TestRunner from '@/components/TestRunner.vue'
 
-const activeTab = ref('test') // 'test' | 'history'
-const demoSubject = ref(null)
-const isLoadingSubject = ref(true)
-const subjectError = ref('')
+const isCheckingAuth = ref(true)
+const authError = ref('')
+const authState = ref(null) // { user, subject } | null
+const isLoggingOut = ref(false)
 
+const activeTab = ref('test') // 'test' | 'history'
 const completedSession = ref(null)
 const runnerKey = ref(0)
 const historyKey = ref(0)
 
-async function loadDemoSubject() {
-  isLoadingSubject.value = true
-  subjectError.value = ''
+const adminTab = ref('patients') // 'patients' | 'results'
+
+const currentUser = computed(() => authState.value?.user || null)
+const currentSubject = computed(() => authState.value?.subject || null)
+const isPatient = computed(() => currentUser.value?.role === 'patient')
+const isAdmin = computed(() => currentUser.value?.role === 'admin')
+
+function clearSessionState() {
+  authState.value = null
+  completedSession.value = null
+  activeTab.value = 'test'
+  adminTab.value = 'patients'
+  runnerKey.value += 1
+}
+
+async function checkAuth() {
+  isCheckingAuth.value = true
+  authError.value = ''
 
   try {
-    demoSubject.value = await getDemoSubject()
+    authState.value = await getMe()
   } catch (err) {
-    subjectError.value =
-      err?.message || 'Не удалось получить данные демонстрационного испытуемого.'
+    if (err?.status === 401) {
+      clearSessionState()
+    } else {
+      authError.value = err?.message || 'Не удалось проверить состояние авторизации.'
+    }
   } finally {
-    isLoadingSubject.value = false
+    isCheckingAuth.value = false
+  }
+}
+
+function handleLoggedIn(payload) {
+  authError.value = ''
+  authState.value = payload
+  completedSession.value = null
+  activeTab.value = 'test'
+  adminTab.value = 'patients'
+  runnerKey.value += 1
+  historyKey.value += 1
+}
+
+async function handleLogout() {
+  if (isLoggingOut.value) return
+  isLoggingOut.value = true
+  try {
+    await logout()
+  } catch {
+    // Clear local session state even if network request fails.
+  } finally {
+    clearSessionState()
+    isLoggingOut.value = false
   }
 }
 
@@ -54,7 +97,14 @@ function openTestTab() {
 }
 
 onMounted(() => {
-  loadDemoSubject()
+  setUnauthorizedHandler(() => {
+    clearSessionState()
+  })
+  checkAuth()
+})
+
+onBeforeUnmount(() => {
+  setUnauthorizedHandler(null)
 })
 </script>
 
@@ -64,79 +114,117 @@ onMounted(() => {
       <div class="topbar-inner">
         <div class="brand-block">
           <h1 class="app-title">Таблицы Шульте</h1>
-          <div class="subject-pill" data-testid="subject-badge">
-            <span class="subject-dot" :class="{ 'is-offline': Boolean(subjectError) }"></span>
-            <span v-if="isLoadingSubject">Загрузка испытуемого…</span>
-            <span v-else-if="demoSubject">{{ demoSubject.display_name }}</span>
-            <span v-else>Демонстрационный испытуемый (нет связи)</span>
+          <div v-if="currentUser" class="subject-pill" data-testid="user-badge">
+            <span class="subject-dot"></span>
+            <span>{{ currentUser.display_name }}</span>
           </div>
         </div>
 
-        <nav class="nav-tabs" aria-label="Основная навигация">
+        <div v-if="currentUser" class="header-controls">
+          <nav v-if="isPatient" class="nav-tabs" aria-label="Навигация пациента">
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ 'is-active': activeTab === 'test' }"
+              data-testid="nav-test"
+              @click="openTestTab"
+            >
+              Тестирование
+            </button>
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ 'is-active': activeTab === 'history' }"
+              data-testid="nav-history"
+              @click="openHistory"
+            >
+              История тестирований
+            </button>
+          </nav>
+
+          <nav v-else-if="isAdmin" class="nav-tabs" aria-label="Навигация психолога">
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ 'is-active': adminTab === 'patients' }"
+              data-testid="admin-nav-patients"
+              @click="adminTab = 'patients'"
+            >
+              Пациенты
+            </button>
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ 'is-active': adminTab === 'results' }"
+              data-testid="admin-nav-results"
+              @click="adminTab = 'results'"
+            >
+              Результаты пациентов
+            </button>
+          </nav>
+
           <button
             type="button"
-            class="nav-tab"
-            :class="{ 'is-active': activeTab === 'test' }"
-            data-testid="nav-test"
-            @click="openTestTab"
+            class="btn btn-secondary btn-logout"
+            data-testid="logout-btn"
+            :disabled="isLoggingOut"
+            @click="handleLogout"
           >
-            Тестирование
+            {{ isLoggingOut ? 'Выход…' : 'Выйти' }}
           </button>
-          <button
-            type="button"
-            class="nav-tab"
-            :class="{ 'is-active': activeTab === 'history' }"
-            data-testid="nav-history"
-            @click="openHistory"
-          >
-            История тестирований
-          </button>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main class="main-content">
+      <section v-if="isCheckingAuth" class="card auth-loading" data-testid="auth-loading">
+        Проверка сеанса…
+      </section>
+
       <div
-        v-if="subjectError"
-        class="alert alert-warning subject-banner"
+        v-else-if="authError && !currentUser"
+        class="alert alert-warning"
         role="alert"
-        data-testid="subject-error-banner"
+        data-testid="auth-error-banner"
       >
-        <span>
-          Сервер недоступен или вернул ошибку при загрузке испытуемого: {{ subjectError }}
-        </span>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          :disabled="isLoadingSubject"
-          @click="loadDemoSubject"
-        >
+        <span>{{ authError }}</span>
+        <button type="button" class="btn btn-secondary" @click="checkAuth">
           Повторить
         </button>
       </div>
 
-      <ResultView
-        v-if="activeTab === 'test' && completedSession"
-        :session="completedSession"
-        @restart="handleRestartTest"
-        @open-history="openHistory"
-        @session-saved="handleSessionSaved"
-      />
+      <LoginView v-else-if="!currentUser" @logged-in="handleLoggedIn" />
 
-      <div v-if="!completedSession" v-show="activeTab === 'test'">
-        <TestRunner
-          :key="runnerKey"
-          :subject="demoSubject"
-          @session-finished="handleSessionFinished"
+      <template v-else-if="isPatient">
+        <ResultView
+          v-if="activeTab === 'test' && completedSession"
+          :session="completedSession"
+          @restart="handleRestartTest"
+          @open-history="openHistory"
+          @session-saved="handleSessionSaved"
         />
-      </div>
 
-      <HistoryView
-        v-if="activeTab === 'history'"
-        :key="historyKey"
-        :subject="demoSubject"
-        @go-to-test="openTestTab"
-      />
+        <div v-if="!completedSession" v-show="activeTab === 'test'">
+          <TestRunner
+            :key="runnerKey"
+            :subject="currentSubject"
+            @session-finished="handleSessionFinished"
+          />
+        </div>
+
+        <HistoryView
+          v-if="activeTab === 'history'"
+          :key="historyKey"
+          :subject="currentSubject"
+          @go-to-test="openTestTab"
+        />
+      </template>
+
+      <template v-else-if="isAdmin">
+        <section class="card" data-testid="admin-placeholder">
+          Кабинет психолога
+        </section>
+      </template>
     </main>
   </div>
 </template>
@@ -157,7 +245,7 @@ onMounted(() => {
 }
 
 .topbar-inner {
-  max-width: 960px;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 0.85rem 1.25rem;
   display: flex;
@@ -203,8 +291,11 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-.subject-dot.is-offline {
-  background-color: var(--warning);
+.header-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
 }
 
 .nav-tabs {
@@ -246,9 +337,14 @@ onMounted(() => {
   box-shadow: 0 1px 3px rgba(23, 37, 47, 0.08);
 }
 
+.btn-logout {
+  padding: 0.46rem 0.9rem;
+  font-size: 0.875rem;
+}
+
 .main-content {
   width: 100%;
-  max-width: 960px;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 1.5rem 1.25rem 2.5rem;
   display: flex;
@@ -256,8 +352,10 @@ onMounted(() => {
   gap: 1.25rem;
 }
 
-.subject-banner {
-  margin-bottom: 0.25rem;
+.auth-loading {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: 2rem;
 }
 
 @media (max-width: 640px) {
@@ -269,8 +367,12 @@ onMounted(() => {
     padding: 1rem 0.85rem 2rem;
   }
 
-  .nav-tabs {
+  .header-controls {
     width: 100%;
+  }
+
+  .nav-tabs {
+    flex: 1;
   }
 
   .nav-tab {
