@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.errors import AppError
 from app.models import SavedProtocol, SessionTableMeasurement, Subject, TestSession
 from app.schemas import (
+    INCOMPLETE_SERIES_INDICES_REASON,
+    ZERO_DURATION_INDICES_REASON,
     AbortSessionRequest,
     IndicesBlock,
     RecordTableRequest,
@@ -48,6 +50,39 @@ def compute_measurements_summary(
     total_duration_ms = sum(item.duration_ms for item in items)
     total_errors = sum(item.errors_count for item in items)
     return items, total_duration_ms, total_errors
+
+
+def compute_indices(measurements: list[TableMeasurement]) -> IndicesBlock:
+    """Compute classic Schulte ER, VR, PU indices from a completed 5-table series."""
+    by_table = {item.table_number: item for item in measurements}
+    if set(by_table.keys()) != {1, 2, 3, 4, 5}:
+        return IndicesBlock(
+            available=False,
+            er=None,
+            vr=None,
+            pu=None,
+            reason=INCOMPLETE_SERIES_INDICES_REASON,
+        )
+
+    total_duration_ms = sum(by_table[table_num].duration_ms for table_num in range(1, 6))
+    if total_duration_ms <= 0:
+        return IndicesBlock(
+            available=False,
+            er=None,
+            vr=None,
+            pu=None,
+            reason=ZERO_DURATION_INDICES_REASON,
+        )
+
+    t_sec = [by_table[table_num].duration_ms / 1000.0 for table_num in range(1, 6)]
+    er_raw = sum(t_sec) / 5.0
+    return IndicesBlock(
+        available=True,
+        er=round(er_raw, 2),
+        vr=round(t_sec[0] / er_raw, 2),
+        pu=round(t_sec[3] / er_raw, 2),
+        reason=None,
+    )
 
 
 def _load_session(
@@ -270,7 +305,7 @@ def save_session_protocol(
         measurements=measurements_snapshot,
         total_duration_ms=total_duration_ms,
         total_errors=total_errors,
-        indices=IndicesBlock().model_dump(),
+        indices=compute_indices(ordered_items).model_dump(),
         tested_at=ensure_utc(session.finished_at) or now,
         saved_at=now,
     )

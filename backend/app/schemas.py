@@ -5,9 +5,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-UNAVAILABLE_INDICES_REASON = (
-    "Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта."
+INCOMPLETE_SERIES_INDICES_REASON = (
+    "Индексы ЭР, ВР и ПУ доступны только после завершения всех 5 таблиц."
 )
+ZERO_DURATION_INDICES_REASON = (
+    "Невозможно рассчитать индексы ВР и ПУ при нулевом общем времени прохождения."
+)
+UNAVAILABLE_INDICES_REASON = INCOMPLETE_SERIES_INDICES_REASON
 
 STATUS_LABELS: dict[str, str] = {
     "in_progress": "В процессе",
@@ -37,13 +41,13 @@ class TableMeasurement(BaseModel):
 
 
 class IndicesBlock(BaseModel):
-    """Indices block; formulas are unconfirmed in project docs so indices remain unavailable."""
+    """Schulte psychophysiological indices (ER, VR, PU)."""
 
     available: bool = False
     er: float | None = None
     vr: float | None = None
     pu: float | None = None
-    reason: str = UNAVAILABLE_INDICES_REASON
+    reason: str | None = INCOMPLETE_SERIES_INDICES_REASON
 
 
 class SubjectResponse(BaseModel):

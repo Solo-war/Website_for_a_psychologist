@@ -58,6 +58,7 @@ from app.schemas import (
 )
 from app.services import (
     abort_test_session,
+    compute_indices,
     compute_measurements_summary,
     create_test_session,
     ensure_utc,
@@ -68,6 +69,17 @@ from app.services import (
     save_session_protocol,
     utcnow,
 )
+
+
+def resolve_protocol_indices(
+    protocol: SavedProtocol,
+    measurements: list[TableMeasurement],
+) -> IndicesBlock:
+    """Validate stored protocol indices and backfill on read if legacy row lacks them."""
+    indices = IndicesBlock.model_validate(protocol.indices)
+    if not indices.available and len(measurements) == 5 and protocol.total_duration_ms > 0:
+        return compute_indices(measurements)
+    return indices
 
 
 def _build_session_response(session: TestSession) -> SessionResponse:
@@ -84,7 +96,7 @@ def _build_session_response(session: TestSession) -> SessionResponse:
         measurements=measurements,
         total_duration_ms=total_duration_ms,
         total_errors=total_errors,
-        indices=IndicesBlock(),
+        indices=compute_indices(measurements),
         is_saved=session.saved_protocol is not None,
         started_at=ensure_utc(session.started_at) or utcnow(),
         finished_at=ensure_utc(session.finished_at),
@@ -104,7 +116,7 @@ def _build_protocol_response(protocol: SavedProtocol) -> ProtocolResponse:
         measurements=measurements,
         total_duration_ms=protocol.total_duration_ms,
         total_errors=protocol.total_errors,
-        indices=IndicesBlock.model_validate(protocol.indices),
+        indices=resolve_protocol_indices(protocol, measurements),
         tested_at=ensure_utc(protocol.tested_at) or utcnow(),
         saved_at=ensure_utc(protocol.saved_at) or utcnow(),
     )

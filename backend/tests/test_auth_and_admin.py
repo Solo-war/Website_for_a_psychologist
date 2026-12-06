@@ -572,3 +572,131 @@ def test_admin_hides_demo_subject_and_handles_legacy_null_user(client) -> None:
     )
     assert arch_err.status_code == 409
     assert arch_err.json()["error"]["code"] == "LEGACY_SUBJECT_NO_ACCOUNT"
+
+
+def test_alembic_0004_backfills_legacy_protocol_indices_and_downgrades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from app.config import settings
+
+    db_url = f"sqlite:///{tmp_path / 'mig0004.db'}"
+    monkeypatch.setattr(settings, "DATABASE_URL", db_url)
+    cfg = Config("/app/alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "0003_add_auth_and_users")
+    eng = create_engine(db_url)
+    measurements = json.dumps([
+        {"table_number": 1, "duration_ms": 24350, "errors_count": 1},
+        {"table_number": 2, "duration_ms": 22100, "errors_count": 0},
+        {"table_number": 3, "duration_ms": 25800, "errors_count": 2},
+        {"table_number": 4, "duration_ms": 23400, "errors_count": 0},
+        {"table_number": 5, "duration_ms": 21950, "errors_count": 1},
+    ])
+    legacy_indices = json.dumps({
+        "available": False,
+        "er": None,
+        "vr": None,
+        "pu": None,
+        "reason": "Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта.",
+    })
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO subjects (subject_code, display_name, user_id, is_demo, is_archived) "
+                "VALUES ('SUBJ-mig4', 'Миграция', NULL, 0, 0)"
+            )
+        )
+        subj_id = conn.execute(text("SELECT id FROM subjects WHERE subject_code='SUBJ-mig4'")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO test_sessions (session_code, subject_id, status, mode, conditions) "
+                "VALUES ('SCH-mig4', :sid, 'completed', 'standard_5x5', '{}')"
+            ),
+            {"sid": subj_id},
+        )
+        sess_id = conn.execute(text("SELECT id FROM test_sessions WHERE session_code='SCH-mig4'")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO saved_protocols (protocol_code, session_id, session_code, subject_id, status, conditions, measurements, total_duration_ms, total_errors, indices, tested_at) "
+                "VALUES ('PRT-mig4', :sess_id, 'SCH-mig4', :sid, 'completed', '{}', :meas, 117600, 4, :idx, '2026-12-05T12:00:00')"
+            ),
+            {"sess_id": sess_id, "sid": subj_id, "meas": measurements, "idx": legacy_indices},
+        )
+
+    command.upgrade(cfg, "0004_backfill_protocol_indices")
+    with eng.connect() as conn:
+        raw_idx = conn.execute(
+            text("SELECT indices FROM saved_protocols WHERE protocol_code='PRT-mig4'")
+        ).scalar_one()
+        parsed = json.loads(raw_idx) if isinstance(raw_idx, str) else raw_idx
+        assert parsed == {"available": True, "er": 23.52, "vr": 1.04, "pu": 0.99, "reason": None}
+
+    command.downgrade(cfg, "0003_add_auth_and_users")
+    with eng.connect() as conn:
+        raw_idx_down = conn.execute(
+            text("SELECT indices FROM saved_protocols WHERE protocol_code='PRT-mig4'")
+        ).scalar_one()
+        parsed_down = json.loads(raw_idx_down) if isinstance(raw_idx_down, str) else raw_idx_down
+        assert parsed_down["available"] is False
+    eng.dispose()
+
+
+def test_protocol_read_fallback_recomputes_unavailable_legacy_indices(client) -> None:
+    import app.db as db_module
+    from app.models import SavedProtocol, Subject, TestSession
+
+    with db_module.SessionLocal() as db:
+        subj = Subject(
+            subject_code="SUBJ-fallback",
+            display_name="Старый Протокол",
+            user_id=None,
+            is_demo=False,
+            is_archived=False,
+        )
+        db.add(subj)
+        db.flush()
+        ts = TestSession(
+            session_code="SCH-fallback",
+            subject_id=subj.id,
+            status="completed",
+            mode="standard_5x5",
+            conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+        )
+        db.add(ts)
+        db.flush()
+        db.add(
+            SavedProtocol(
+                protocol_code="PRT-fallback",
+                session_id=ts.id,
+                session_code="SCH-fallback",
+                subject_id=subj.id,
+                status="completed",
+                conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+                measurements=[
+                    {"table_number": 1, "duration_ms": 24350, "errors_count": 1},
+                    {"table_number": 2, "duration_ms": 22100, "errors_count": 0},
+                    {"table_number": 3, "duration_ms": 25800, "errors_count": 2},
+                    {"table_number": 4, "duration_ms": 23400, "errors_count": 0},
+                    {"table_number": 5, "duration_ms": 21950, "errors_count": 1},
+                ],
+                total_duration_ms=117600,
+                total_errors=4,
+                indices={"available": False, "er": None, "vr": None, "pu": None, "reason": "N/A"},
+                tested_at=datetime.now(timezone.utc),
+            )
+        )
+        db.commit()
+
+    _login_as_admin(client)
+    resp = client.get("/api/admin/protocols/SCH-fallback")
+    assert resp.status_code == 200
+    assert resp.json()["indices"] == {
+        "available": True,
+        "er": 23.52,
+        "vr": 1.04,
+        "pu": 0.99,
+        "reason": None,
+    }
+

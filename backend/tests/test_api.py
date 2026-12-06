@@ -129,12 +129,14 @@ def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> No
     assert session_data["total_errors"] == 0
     assert session_data["is_saved"] is False
     assert session_data["finished_at"] is None
+    from app.schemas import INCOMPLETE_SERIES_INDICES_REASON
+
     assert session_data["indices"] == {
         "available": False,
         "er": None,
         "vr": None,
         "pu": None,
-        "reason": UNAVAILABLE_INDICES_REASON,
+        "reason": INCOMPLETE_SERIES_INDICES_REASON,
     }
 
     completed = _complete_all_tables(client, session_code)
@@ -145,7 +147,13 @@ def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> No
     assert completed["total_errors"] == 4
     assert completed["is_saved"] is False
     assert completed["finished_at"] is not None
-    assert completed["indices"]["available"] is False
+    assert completed["indices"] == {
+        "available": True,
+        "er": 23.52,
+        "vr": 1.04,
+        "pu": 0.99,
+        "reason": None,
+    }
 
     get_resp = client.get(f"/api/sessions/{session_code}")
     assert get_resp.status_code == 200
@@ -272,7 +280,13 @@ def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) ->
     assert first_body["protocol"]["status_label"] == "Завершён"
     assert first_body["protocol"]["total_duration_ms"] == 117600
     assert first_body["protocol"]["total_errors"] == 4
-    assert first_body["protocol"]["indices"]["available"] is False
+    assert first_body["protocol"]["indices"] == {
+        "available": True,
+        "er": 23.52,
+        "vr": 1.04,
+        "pu": 0.99,
+        "reason": None,
+    }
 
     repeat_save = client.post("/api/protocols", json={"session_code": session_1})
     assert repeat_save.status_code == 200
@@ -425,3 +439,43 @@ def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
     assert body["limit"] == 2
     assert body["offset"] == 1
     assert len(body["items"]) == 2
+
+
+def test_compute_indices_calculates_classic_er_vr_pu_and_guards_edge_cases() -> None:
+    from app.schemas import (
+        INCOMPLETE_SERIES_INDICES_REASON,
+        ZERO_DURATION_INDICES_REASON,
+        TableMeasurement,
+    )
+    from app.services import compute_indices
+
+    complete = [
+        TableMeasurement(table_number=1, duration_ms=24350, errors_count=1),
+        TableMeasurement(table_number=2, duration_ms=22100, errors_count=0),
+        TableMeasurement(table_number=3, duration_ms=25800, errors_count=2),
+        TableMeasurement(table_number=4, duration_ms=23400, errors_count=0),
+        TableMeasurement(table_number=5, duration_ms=21950, errors_count=1),
+    ]
+    ok = compute_indices(complete)
+    assert ok.available is True
+    assert ok.er == 23.52
+    assert ok.vr == 1.04
+    assert ok.pu == 0.99
+    assert ok.reason is None
+
+    incomplete = compute_indices(complete[:3])
+    assert incomplete.available is False
+    assert incomplete.er is None
+    assert incomplete.vr is None
+    assert incomplete.pu is None
+    assert incomplete.reason == INCOMPLETE_SERIES_INDICES_REASON
+
+    zero_dur = compute_indices(
+        [TableMeasurement(table_number=i, duration_ms=0, errors_count=0) for i in range(1, 6)]
+    )
+    assert zero_dur.available is False
+    assert zero_dur.er is None
+    assert zero_dur.vr is None
+    assert zero_dur.pu is None
+    assert zero_dur.reason == ZERO_DURATION_INDICES_REASON
+
