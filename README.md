@@ -6,7 +6,7 @@
 
 - **Frontend:** JavaScript + Vue 3 + Vite (`Psyhology/`), раздаётся через Nginx с проксированием `/api`
 - **Backend:** Python + FastAPI (`backend/`)
-- **Database:** PostgreSQL 16 (с постоянным Docker-томом `postgres_data`)
+- **Database:** PostgreSQL 16 (с постоянным именованным Docker-томом `schulte_postgres_data`)
 
 ## Запуск приложения
 
@@ -42,7 +42,7 @@ docker compose down
 docker compose up -d
 ```
 
-Полный сброс базы данных (удаление тома `postgres_data`):
+Полный сброс базы данных (удаление тома `schulte_postgres_data`):
 
 ```bash
 docker compose down -v
@@ -60,7 +60,7 @@ docker compose down -v
 Дополнительные переменные окружения сервиса `backend`:
 - `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` — учётные данные администратора.
 - `COOKIE_SECURE` — `false` для локального HTTP (`http://localhost:5173`), `true` для HTTPS.
-- `SESSION_TTL_HOURS` — время жизни сессии в часах (по умолчанию `12`).
+- `SESSION_TTL_HOURS` — время жизни сессии в часах (по умолчанию `720` — 30 дней).
 
 ## Документация
 
@@ -68,7 +68,7 @@ docker compose down -v
 - Конфигурация фронтенда: [`Psyhology/README.md`](Psyhology/README.md)
 - Миграции базы данных: управляются через `Alembic` (`backend/alembic/`), автоматически применяются при старте контейнера `backend` (`alembic upgrade head`)
 
-> **Обновление существующей БД (созданной до внедрения Alembic):** если в томе `postgres_data` уже есть таблицы, но отсутствует `alembic_version`, выполните либо полный сброс (`docker compose down -v && docker compose up --build -d`), либо зафиксируйте базовую схему перед обновлением:
+> **Обновление существующей БД (созданной до внедрения Alembic):** если в томе `schulte_postgres_data` уже есть таблицы, но отсутствует `alembic_version`, выполните либо полный сброс (`docker compose down -v && docker compose up --build -d`), либо зафиксируйте базовую схему перед обновлением:
 > ```bash
 > docker compose up -d db
 > docker compose run --rm --no-deps backend alembic stamp 0001_initial_schema
@@ -78,7 +78,7 @@ docker compose down -v
 
 ## Проверка
 
-Сброс базы в чистое состояние (удаляет том `postgres_data` и пересоздаёт администратора):
+Сброс базы в чистое состояние (удаляет том `schulte_postgres_data` и пересоздаёт администратора):
 
 ```bash
 docker compose down -v && docker compose up --build -d

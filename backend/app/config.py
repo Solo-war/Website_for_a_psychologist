@@ -28,7 +28,7 @@ class Settings(BaseSettings):
 
     COOKIE_NAME: str = "schulte_session"
     COOKIE_SECURE: bool = False
-    SESSION_TTL_HOURS: int = 12
+    SESSION_TTL_HOURS: int = 720
 
     @field_validator("ADMIN_USERNAME", "ADMIN_PASSWORD", mode="after")
     @classmethod

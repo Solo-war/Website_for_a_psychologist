@@ -947,3 +947,27 @@ def test_admin_protocols_summary_computes_full_averages_filters_and_excludes_dem
     assert client.get("/api/admin/protocols/summary?subject_code=demo-subject").status_code == 404
 
 
+def test_default_session_ttl_is_30_days_and_persists_cookie_max_age(client) -> None:
+    import app.db as db_module
+    from app.config import settings
+    from app.models import AuthSession
+    from app.services import ensure_utc
+
+    assert settings.SESSION_TTL_HOURS == 720
+
+    resp = client.post(
+        "/api/auth/login",
+        json={"username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD},
+    )
+    assert resp.status_code == 200
+    set_cookie = resp.headers.get("set-cookie", "")
+    assert "Max-Age=2592000" in set_cookie
+
+    with db_module.SessionLocal() as db:
+        session_row = db.scalars(select(AuthSession)).first()
+        assert session_row is not None
+        ttl = ensure_utc(session_row.expires_at) - ensure_utc(session_row.created_at)
+        assert ttl == timedelta(hours=720)
+
+
+
