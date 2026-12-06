@@ -700,3 +700,250 @@ def test_protocol_read_fallback_recomputes_unavailable_legacy_indices(client) ->
         "reason": None,
     }
 
+
+def test_admin_protocols_summary_requires_admin_and_handles_empty(client) -> None:
+    import app.db as db_module
+    from app.models import Subject, User
+    from app.security import hash_password
+
+    assert client.get("/api/admin/protocols/summary").status_code == 401
+
+    with db_module.SessionLocal() as db:
+        u = User(
+            username="p_guard",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Пациент",
+            is_active=True,
+        )
+        db.add(u)
+        db.flush()
+        db.add(
+            Subject(
+                subject_code="SUBJ-pguard",
+                display_name="Пациент",
+                user_id=u.id,
+                is_demo=False,
+                is_archived=False,
+            )
+        )
+        db.commit()
+
+    assert (
+        client.post("/api/auth/login", json={"username": "p_guard", "password": "Pass1234"}).status_code
+        == 200
+    )
+    assert client.get("/api/admin/protocols/summary").status_code == 403
+
+    client.post("/api/auth/logout")
+    _login_as_admin(client)
+    empty_resp = client.get("/api/admin/protocols/summary")
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == {
+        "total": 0,
+        "limit": 50,
+        "offset": 0,
+        "averages": {
+            "protocols_count": 0,
+            "avg_t1_ms": None,
+            "avg_t2_ms": None,
+            "avg_t3_ms": None,
+            "avg_t4_ms": None,
+            "avg_t5_ms": None,
+            "avg_total_duration_ms": None,
+            "avg_total_errors": None,
+            "avg_er": None,
+            "avg_vr": None,
+            "avg_pu": None,
+        },
+        "items": [],
+    }
+
+
+def test_admin_protocols_summary_computes_full_averages_filters_and_excludes_demo(client) -> None:
+    import app.db as db_module
+    from app.models import SavedProtocol, Subject, TestSession, User
+    from app.security import hash_password
+    from app.services import compute_indices
+    from app.schemas import TableMeasurement
+
+    def _seed_protocol(
+        db,
+        subj_id: int,
+        code_suffix: str,
+        durations: list[int],
+        errors: list[int],
+        tested_at: datetime,
+        legacy_unavailable: bool = False,
+    ) -> None:
+        measurements_dicts = [
+            {"table_number": idx + 1, "duration_ms": durations[idx], "errors_count": errors[idx]}
+            for idx in range(5)
+        ]
+        ts = TestSession(
+            session_code=f"SCH-{code_suffix}",
+            subject_id=subj_id,
+            status="completed",
+            mode="standard_5x5",
+            conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+        )
+        db.add(ts)
+        db.flush()
+        idx_dict = (
+            {"available": False, "er": None, "vr": None, "pu": None, "reason": "N/A"}
+            if legacy_unavailable
+            else compute_indices([TableMeasurement.model_validate(m) for m in measurements_dicts]).model_dump()
+        )
+        db.add(
+            SavedProtocol(
+                protocol_code=f"PRT-{code_suffix}",
+                session_id=ts.id,
+                session_code=f"SCH-{code_suffix}",
+                subject_id=subj_id,
+                status="completed",
+                conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+                measurements=measurements_dicts,
+                total_duration_ms=sum(durations),
+                total_errors=sum(errors),
+                indices=idx_dict,
+                tested_at=tested_at,
+                saved_at=tested_at,
+            )
+        )
+
+    with db_module.SessionLocal() as db:
+        u1 = User(
+            username="ivanov",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Иванов И.И.",
+            is_active=True,
+        )
+        u2 = User(
+            username="petrov",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Петров П.П.",
+            is_active=False,
+        )
+        db.add_all([u1, u2])
+        db.flush()
+        active_p = Subject(
+            subject_code="SUBJ-sum1",
+            display_name="Иванов И.И.",
+            user_id=u1.id,
+            is_demo=False,
+            is_archived=False,
+        )
+        archived_p = Subject(
+            subject_code="SUBJ-sum2",
+            display_name="Петров П.П.",
+            user_id=u2.id,
+            is_demo=False,
+            is_archived=True,
+        )
+        demo_p = Subject(
+            subject_code="demo-subject",
+            display_name="Демо",
+            user_id=None,
+            is_demo=True,
+            is_archived=False,
+        )
+        db.add_all([active_p, archived_p, demo_p])
+        db.flush()
+
+        _seed_protocol(
+            db,
+            active_p.id,
+            "sumA",
+            [20000, 22000, 24000, 21000, 18000],
+            [1, 0, 1, 0, 0],
+            datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc),
+        )
+        _seed_protocol(
+            db,
+            active_p.id,
+            "sumB",
+            [24350, 22100, 25800, 23400, 21950],
+            [1, 0, 2, 0, 1],
+            datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc),
+        )
+        _seed_protocol(
+            db,
+            archived_p.id,
+            "sumC",
+            [15000, 16000, 17000, 14000, 13000],
+            [0, 0, 0, 0, 0],
+            datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc),
+            legacy_unavailable=True,
+        )
+        _seed_protocol(
+            db,
+            demo_p.id,
+            "sumDemo",
+            [99000, 99000, 99000, 99000, 99000],
+            [9, 9, 9, 9, 9],
+            datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc),
+        )
+        db.commit()
+
+    _login_as_admin(client)
+
+    # Paginated slice (limit=1, offset=1 -> sumB) must still compute averages across all 3 non-demo rows
+    resp = client.get("/api/admin/protocols/summary?limit=1&offset=1")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 3
+    assert len(body["items"]) == 1
+    assert body["items"][0]["session_code"] == "SCH-sumB"
+    assert body["items"][0]["username"] == "ivanov"
+    assert body["items"][0]["er"] == 23.52
+    assert body["averages"] == {
+        "protocols_count": 3,
+        "avg_t1_ms": 19783.3,
+        "avg_t2_ms": 20033.3,
+        "avg_t3_ms": 22266.7,
+        "avg_t4_ms": 19466.7,
+        "avg_t5_ms": 17650.0,
+        "avg_total_duration_ms": 99200.0,
+        "avg_total_errors": 2.0,
+        "avg_er": 19.84,
+        "avg_vr": 1.0,
+        "avg_pu": 0.97,
+    }
+
+    # Exclude archived -> only active_p's 2 rows
+    no_arch = client.get("/api/admin/protocols/summary?include_archived=false")
+    assert no_arch.status_code == 200
+    assert no_arch.json()["total"] == 2
+    assert no_arch.json()["averages"]["protocols_count"] == 2
+
+    # Filter by patient subject_code
+    by_subj = client.get("/api/admin/protocols/summary?subject_code=SUBJ-sum1")
+    assert by_subj.status_code == 200
+    assert by_subj.json()["total"] == 2
+    assert by_subj.json()["averages"]["protocols_count"] == 2
+
+    # Empty subject_code is normalized to None
+    blank_subj = client.get("/api/admin/protocols/summary?subject_code=")
+    assert blank_subj.status_code == 200
+    assert blank_subj.json()["total"] == 3
+
+    # Date range filter (2026-12-05 .. 2026-12-06 -> excludes sumA)
+    by_date = client.get("/api/admin/protocols/summary?date_from=2026-12-05&date_to=2026-12-06")
+    assert by_date.status_code == 200
+    assert by_date.json()["total"] == 2
+    assert [row["session_code"] for row in by_date.json()["items"]] == ["SCH-sumC", "SCH-sumB"]
+    # Legacy row sumC also has computed fallback indices
+    assert by_date.json()["items"][0]["er"] == 15.0
+    assert by_date.json()["items"][0]["pu"] == 0.93
+
+    # Reversed dates -> 422
+    bad_dates = client.get("/api/admin/protocols/summary?date_from=2026-12-06&date_to=2026-12-01")
+    assert bad_dates.status_code == 422
+
+    # Unknown or demo subject_code -> 404
+    assert client.get("/api/admin/protocols/summary?subject_code=SUBJ-nope").status_code == 404
+    assert client.get("/api/admin/protocols/summary?subject_code=demo-subject").status_code == 404
+
+

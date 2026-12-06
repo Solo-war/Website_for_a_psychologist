@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date
 
 from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.admin_service import (
     create_patient,
     get_admin_protocol,
+    get_admin_protocols_summary,
     list_patient_protocols,
     list_patients,
     reset_patient_password,
@@ -40,6 +42,7 @@ from app.schemas import (
     AdminPatientItem,
     AdminPatientListResponse,
     AdminPatientUpdateRequest,
+    AdminProtocolSummaryResponse,
     AuthMeResponse,
     HealthResponse,
     IndicesBlock,
@@ -66,20 +69,10 @@ from app.services import (
     get_test_session,
     list_subject_protocols,
     record_session_table,
+    resolve_protocol_indices,
     save_session_protocol,
     utcnow,
 )
-
-
-def resolve_protocol_indices(
-    protocol: SavedProtocol,
-    measurements: list[TableMeasurement],
-) -> IndicesBlock:
-    """Validate stored protocol indices and backfill on read if legacy row lacks them."""
-    indices = IndicesBlock.model_validate(protocol.indices)
-    if not indices.available and len(measurements) == 5 and protocol.total_duration_ms > 0:
-        return compute_indices(measurements)
-    return indices
 
 
 def _build_session_response(session: TestSession) -> SessionResponse:
@@ -397,6 +390,28 @@ def admin_list_patient_protocols(
         offset=offset,
     )
     return _build_protocol_list_response(subject, protocols, total, limit, offset)
+
+
+@api_router.get("/admin/protocols/summary", response_model=AdminProtocolSummaryResponse)
+def admin_protocols_summary(
+    subject_code: str | None = Query(default=None),
+    include_archived: bool = Query(default=True),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminProtocolSummaryResponse:
+    return get_admin_protocols_summary(
+        db,
+        subject_code=subject_code,
+        include_archived=include_archived,
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @api_router.get("/admin/protocols/{session_code}", response_model=ProtocolResponse)

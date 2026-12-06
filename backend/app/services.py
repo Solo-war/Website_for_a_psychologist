@@ -85,6 +85,17 @@ def compute_indices(measurements: list[TableMeasurement]) -> IndicesBlock:
     )
 
 
+def resolve_protocol_indices(
+    protocol: SavedProtocol,
+    measurements: list[TableMeasurement],
+) -> IndicesBlock:
+    """Validate stored protocol indices and backfill on read if legacy row lacks them."""
+    indices = IndicesBlock.model_validate(protocol.indices)
+    if not indices.available and len(measurements) == 5 and protocol.total_duration_ms > 0:
+        return compute_indices(measurements)
+    return indices
+
+
 def _load_session(
     db: Session,
     session_code: str,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -13,9 +14,13 @@ from app.schemas import (
     AdminPatientCreateRequest,
     AdminPatientItem,
     AdminPatientUpdateRequest,
+    AdminProtocolAverages,
+    AdminProtocolSummaryItem,
+    AdminProtocolSummaryResponse,
+    TableMeasurement,
 )
 from app.security import hash_password
-from app.services import ensure_utc, query_subject_protocols, utcnow
+from app.services import ensure_utc, query_subject_protocols, resolve_protocol_indices, utcnow
 
 
 def _load_non_demo_subject(db: Session, subject_code: str) -> Subject:
@@ -276,3 +281,131 @@ def get_admin_protocol(db: Session, session_code: str) -> SavedProtocol:
             f"Сохранённый протокол для сеанса '{session_code}' не найден.",
         )
     return protocol
+
+
+def _mean_or_none(values: list[float | int], decimals: int) -> float | None:
+    if not values:
+        return None
+    return round(sum(values) / len(values), decimals)
+
+
+def get_admin_protocols_summary(
+    db: Session,
+    *,
+    subject_code: str | None = None,
+    include_archived: bool = True,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> AdminProtocolSummaryResponse:
+    """Return cross-patient saved protocol list with server-computed averages across all matches."""
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise AppError(
+            422,
+            "VALIDATION_ERROR",
+            "Дата начала периода не может быть позже даты окончания.",
+        )
+
+    normalized_subject_code = subject_code.strip() if subject_code and subject_code.strip() else None
+    if normalized_subject_code is not None:
+        _load_non_demo_subject(db, normalized_subject_code)
+
+    stmt = (
+        select(SavedProtocol)
+        .join(SavedProtocol.subject)
+        .options(joinedload(SavedProtocol.subject).joinedload(Subject.user))
+        .where(Subject.is_demo.is_(False))
+    )
+    if normalized_subject_code is not None:
+        stmt = stmt.where(Subject.subject_code == normalized_subject_code)
+    if not include_archived:
+        stmt = stmt.where(Subject.is_archived.is_(False))
+    if date_from is not None:
+        stmt = stmt.where(
+            SavedProtocol.tested_at >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
+        )
+    if date_to is not None:
+        stmt = stmt.where(
+            SavedProtocol.tested_at
+            < datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        )
+
+    stmt = stmt.order_by(SavedProtocol.tested_at.desc(), SavedProtocol.id.desc())
+    protocols = list(db.scalars(stmt).all())
+
+    table_buckets: dict[int, list[int]] = {n: [] for n in range(1, 6)}
+    total_durations: list[int] = []
+    total_errors_list: list[int] = []
+    er_vals: list[float] = []
+    vr_vals: list[float] = []
+    pu_vals: list[float] = []
+    all_items: list[AdminProtocolSummaryItem] = []
+
+    for protocol in protocols:
+        measurements = [TableMeasurement.model_validate(item) for item in protocol.measurements]
+        by_table = {m.table_number: m.duration_ms for m in measurements}
+        resolved_indices = resolve_protocol_indices(protocol, measurements)
+
+        for table_num in range(1, 6):
+            if table_num in by_table:
+                table_buckets[table_num].append(by_table[table_num])
+        total_durations.append(protocol.total_duration_ms)
+        total_errors_list.append(protocol.total_errors)
+
+        er_val = resolved_indices.er if resolved_indices.available else None
+        vr_val = resolved_indices.vr if resolved_indices.available else None
+        pu_val = resolved_indices.pu if resolved_indices.available else None
+        if er_val is not None:
+            er_vals.append(er_val)
+        if vr_val is not None:
+            vr_vals.append(vr_val)
+        if pu_val is not None:
+            pu_vals.append(pu_val)
+
+        subj = protocol.subject
+        all_items.append(
+            AdminProtocolSummaryItem(
+                protocol_code=protocol.protocol_code,
+                session_code=protocol.session_code,
+                subject_code=subj.subject_code,
+                display_name=subj.display_name,
+                username=subj.user.username if subj.user is not None else None,
+                is_archived=subj.is_archived,
+                t1_ms=by_table.get(1),
+                t2_ms=by_table.get(2),
+                t3_ms=by_table.get(3),
+                t4_ms=by_table.get(4),
+                t5_ms=by_table.get(5),
+                total_duration_ms=protocol.total_duration_ms,
+                total_errors=protocol.total_errors,
+                er=er_val,
+                vr=vr_val,
+                pu=pu_val,
+                tested_at=ensure_utc(protocol.tested_at) or utcnow(),
+                saved_at=ensure_utc(protocol.saved_at) or utcnow(),
+            )
+        )
+
+    averages = AdminProtocolAverages(
+        protocols_count=len(all_items),
+        avg_t1_ms=_mean_or_none(table_buckets[1], 1),
+        avg_t2_ms=_mean_or_none(table_buckets[2], 1),
+        avg_t3_ms=_mean_or_none(table_buckets[3], 1),
+        avg_t4_ms=_mean_or_none(table_buckets[4], 1),
+        avg_t5_ms=_mean_or_none(table_buckets[5], 1),
+        avg_total_duration_ms=_mean_or_none(total_durations, 1),
+        avg_total_errors=_mean_or_none(total_errors_list, 2),
+        avg_er=_mean_or_none(er_vals, 2),
+        avg_vr=_mean_or_none(vr_vals, 2),
+        avg_pu=_mean_or_none(pu_vals, 2),
+    )
+
+    return AdminProtocolSummaryResponse(
+        total=len(all_items),
+        limit=limit,
+        offset=offset,
+        averages=averages,
+        items=all_items[offset : offset + limit],
+    )
+

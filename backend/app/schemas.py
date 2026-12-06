@@ -278,3 +278,53 @@ class AdminPatientListResponse(BaseModel):
 
     total: int
     items: list[AdminPatientItem]
+
+
+class AdminProtocolAverages(BaseModel):
+    """Aggregated average Schulte metrics across all filtered saved protocols."""
+
+    protocols_count: int = 0
+    avg_t1_ms: float | None = None
+    avg_t2_ms: float | None = None
+    avg_t3_ms: float | None = None
+    avg_t4_ms: float | None = None
+    avg_t5_ms: float | None = None
+    avg_total_duration_ms: float | None = None
+    avg_total_errors: float | None = None
+    avg_er: float | None = None
+    avg_vr: float | None = None
+    avg_pu: float | None = None
+
+
+class AdminProtocolSummaryItem(BaseModel):
+    """Flattened saved protocol row for the psychologist cross-patient summary table."""
+
+    protocol_code: str
+    session_code: str
+    subject_code: str
+    display_name: str
+    username: str | None = None
+    is_archived: bool
+    t1_ms: int | None = None
+    t2_ms: int | None = None
+    t3_ms: int | None = None
+    t4_ms: int | None = None
+    t5_ms: int | None = None
+    total_duration_ms: int
+    total_errors: int
+    er: float | None = None
+    vr: float | None = None
+    pu: float | None = None
+    tested_at: datetime
+    saved_at: datetime
+
+
+class AdminProtocolSummaryResponse(BaseModel):
+    """Response payload for psychologist all-results summary and averages."""
+
+    total: int
+    limit: int
+    offset: int
+    averages: AdminProtocolAverages
+    items: list[AdminProtocolSummaryItem]
+
