@@ -254,7 +254,10 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             page.get_by_test_id("result-view").wait_for()
             self.assertEqual(page.get_by_test_id("result-status").inner_text().strip(), "Завершён")
             self.assertEqual(page.get_by_test_id("total-errors").inner_text().strip(), "2")
-            self.assertTrue(page.get_by_test_id("indices-reason").is_visible())
+            result_indices = page.get_by_test_id("indices-block")
+            self.assertIn("Доступны", result_indices.inner_text())
+            self.assertEqual(page.get_by_test_id("indices-reason").count(), 0)
+            self.assertNotIn("Недоступно", result_indices.inner_text())
 
             # Save protocol (UC-03) and idempotent repeat save
             page.get_by_test_id("save-protocol-btn").click()
@@ -275,11 +278,15 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             row.click()
             page.get_by_test_id("protocol-detail").wait_for()
             self.assertIn(completed_code, page.get_by_test_id("protocol-detail").inner_text())
+            self.assertIn(
+                "Доступны",
+                page.get_by_test_id("protocol-detail").get_by_test_id("indices-block").inner_text(),
+            )
 
             page.get_by_test_id("logout-btn").click()
             page.get_by_test_id("login-view").wait_for()
 
-            # 4. Admin views patient's saved protocol, archives patient, unarchives & resets password
+            # 4. Admin views patient's saved protocol, opens all-results summary tab & verifies averages, archives patient
             self._login(page, ADMIN_USERNAME, ADMIN_PASSWORD)
             page.get_by_test_id("admin-patients-view").wait_for()
             page.get_by_test_id(f"open-patient-results-btn-{subject_code}").click()
@@ -290,6 +297,27 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             admin_proto_row.click()
             page.get_by_test_id("admin-protocol-detail").wait_for()
             self.assertIn(completed_code, page.get_by_test_id("admin-protocol-detail").inner_text())
+            admin_indices = page.get_by_test_id("admin-protocol-detail").get_by_test_id("indices-block")
+            self.assertIn("Доступны", admin_indices.inner_text())
+            self.assertNotIn("Недоступно", admin_indices.inner_text())
+
+            # Switch to "Все результаты" summary & averaging tab
+            page.get_by_test_id("admin-nav-all-results").click()
+            page.get_by_test_id("admin-all-results-view").wait_for()
+            page.get_by_test_id("admin-summary-table").wait_for()
+            summary_table_text = page.get_by_test_id("admin-summary-table").inner_text()
+            self.assertIn(patient_display_name, summary_table_text)
+            self.assertNotIn("—", page.get_by_test_id("avg-er").inner_text())
+            self.assertNotIn("—", page.get_by_test_id("avg-vr").inner_text())
+            self.assertNotIn("—", page.get_by_test_id("avg-pu").inner_text())
+
+            page.get_by_test_id("summary-patient-filter").select_option(subject_code)
+            page.get_by_test_id("avg-protocols-count").filter(has_text="Протоколов: 1").wait_for()
+            page.get_by_test_id("summary-open-protocol-btn").first.click()
+            page.get_by_test_id("admin-all-protocol-detail").wait_for()
+            self.assertIn(completed_code, page.get_by_test_id("admin-all-protocol-detail").inner_text())
+            page.get_by_test_id("summary-back-to-list-btn").click()
+            page.get_by_test_id("admin-summary-table").wait_for()
 
             page.get_by_test_id("admin-nav-patients").click()
             page.get_by_test_id(f"archive-patient-btn-{subject_code}").click()
