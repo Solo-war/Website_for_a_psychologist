@@ -143,7 +143,7 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
         page.get_by_test_id("login-view").wait_for()
         page.get_by_test_id("login-username").fill(username)
         page.get_by_test_id("login-password").fill(password)
-        page.get_by_test_id("login-submit-btn").locator("button[type='submit']").click()
+        page.get_by_test_id("login-submit-btn").click()
 
     def _complete_table(
         self,

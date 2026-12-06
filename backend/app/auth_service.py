@@ -96,6 +96,12 @@ def build_auth_me_response(user: User) -> AuthMeResponse:
     )
 
 
+def _delete_auth_session_by_id(db: Session, auth_session_id: int) -> None:
+    """Idempotently delete a single AuthSession row without ORM rowcount hazard."""
+    db.execute(delete(AuthSession).where(AuthSession.id == auth_session_id))
+    db.commit()
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     """Resolve the current authenticated active user from the session cookie."""
     raw_token = request.cookies.get(settings.COOKIE_NAME)
@@ -114,21 +120,18 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
     expires_at = ensure_utc(auth_session.expires_at)
     if expires_at is None or expires_at <= utcnow():
-        db.delete(auth_session)
-        db.commit()
+        _delete_auth_session_by_id(db, auth_session.id)
         raise AppError(401, "UNAUTHENTICATED", "Сессия истекла. Войдите снова.")
 
     user = auth_session.user
     if user is None or not user.is_active:
-        db.delete(auth_session)
-        db.commit()
+        _delete_auth_session_by_id(db, auth_session.id)
         raise AppError(401, "UNAUTHENTICATED", "Требуется вход в систему.")
 
     if user.role == "patient" and (
         user.subject is None or user.subject.is_archived or user.subject.is_demo
     ):
-        db.delete(auth_session)
-        db.commit()
+        _delete_auth_session_by_id(db, auth_session.id)
         raise AppError(401, "UNAUTHENTICATED", "Требуется вход в систему.")
 
     return user

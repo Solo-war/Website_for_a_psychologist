@@ -202,7 +202,13 @@ def logout(
     db: Session = Depends(get_db),
 ) -> LogoutResponse:
     revoke_session_by_token(db, request.cookies.get(settings.COOKIE_NAME))
-    response.delete_cookie(key=settings.COOKIE_NAME, path="/")
+    response.delete_cookie(
+        key=settings.COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.COOKIE_SECURE,
+    )
     return LogoutResponse(status="ok")
 
 

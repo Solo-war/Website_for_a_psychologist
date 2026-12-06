@@ -190,6 +190,85 @@ def test_archived_patient_cannot_login_and_expired_cookie_returns_401(client) ->
     expired_resp = client.get("/api/auth/me")
     assert expired_resp.status_code == 401
     assert expired_resp.json()["error"]["code"] == "UNAUTHENTICATED"
+    expired_set_cookie = expired_resp.headers.get("set-cookie", "")
+    assert "schulte_session=" in expired_set_cookie
+    assert "max-age=0" in expired_set_cookie.lower()
+
+    with db_module.SessionLocal() as db:
+        remaining = db.scalars(
+            select(AuthSession).where(
+                AuthSession.token_hash == hash_session_token("expired-token-123")
+            )
+        ).all()
+        assert remaining == []
+
+    client.cookies.set("schulte_session", "forged-unknown-token")
+    forged_resp = client.get("/api/auth/me")
+    assert forged_resp.status_code == 401
+    assert forged_resp.json()["error"]["code"] == "UNAUTHENTICATED"
+    forged_set_cookie = forged_resp.headers.get("set-cookie", "")
+    assert "schulte_session=" in forged_set_cookie
+    assert "max-age=0" in forged_set_cookie.lower()
+
+
+def test_concurrent_expired_session_cleanup_avoids_stale_data_error(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.auth_service as auth_service_module
+    import app.db as db_module
+    from app.models import AuthSession, Subject, User
+    from app.security import hash_password, hash_session_token
+
+    with db_module.SessionLocal() as db:
+        user = User(
+            username="race_p",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Гонка",
+            is_active=True,
+        )
+        db.add(user)
+        db.flush()
+        db.add(
+            Subject(
+                subject_code="SUBJ-race1",
+                display_name="Гонка",
+                user_id=user.id,
+                is_demo=False,
+                is_archived=False,
+            )
+        )
+        raw_token = "concurrent-expired-token"
+        token_digest = hash_session_token(raw_token)
+        db.add(
+            AuthSession(
+                token_hash=token_digest,
+                user_id=user.id,
+                expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            )
+        )
+        db.commit()
+
+    original_ensure_utc = auth_service_module.ensure_utc
+
+    def delete_in_parallel_before_cleanup(dt):
+        # Simulate another concurrent request already deleting the same expired row
+        with db_module.SessionLocal() as other_db:
+            other_db.query(AuthSession).filter(AuthSession.token_hash == token_digest).delete()
+            other_db.commit()
+        return original_ensure_utc(dt)
+
+    import warnings
+    from sqlalchemy.exc import SAWarning
+
+    monkeypatch.setattr(auth_service_module, "ensure_utc", delete_in_parallel_before_cleanup)
+    client.cookies.set("schulte_session", raw_token)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", SAWarning)
+        resp = client.get("/api/auth/me")
+    assert [w for w in caught if issubclass(w.category, SAWarning)] == []
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "UNAUTHENTICATED"
 
 
 def _login_as_admin(client) -> None:

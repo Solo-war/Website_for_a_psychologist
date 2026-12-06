@@ -40,7 +40,7 @@ async function handleSubmit() {
       </p>
     </div>
 
-    <form class="login-form" data-testid="login-submit-btn" @submit.prevent="handleSubmit">
+    <form class="login-form" data-testid="login-form" @submit.prevent="handleSubmit">
       <div class="field-group">
         <label class="field-label" for="login-username">Логин</label>
         <input
@@ -75,7 +75,12 @@ async function handleSubmit() {
         <span>{{ errorMessage }}</span>
       </div>
 
-      <button type="submit" class="btn btn-primary login-btn" :disabled="isSubmitting">
+      <button
+        type="submit"
+        class="btn btn-primary login-btn"
+        data-testid="login-submit-btn"
+        :disabled="isSubmitting"
+      >
         {{ isSubmitting ? 'Вход…' : 'Войти' }}
       </button>
     </form>

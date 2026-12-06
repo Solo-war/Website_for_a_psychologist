@@ -85,13 +85,14 @@ describe('Login and auth lifecycle in App', () => {
 
     await wrapper.get('[data-testid="login-username"]').setValue('ivanov')
     await wrapper.get('[data-testid="login-password"]').setValue('wrongpass')
-    await wrapper.get('[data-testid="login-submit-btn"]').trigger('submit')
+    expect(wrapper.get('[data-testid="login-submit-btn"]').element.tagName).toBe('BUTTON')
+    await wrapper.get('[data-testid="login-form"]').trigger('submit')
     await flushPromises()
 
     expect(wrapper.get('[data-testid="login-error"]').text()).toContain('Неверный логин или пароль.')
 
     await wrapper.get('[data-testid="login-password"]').setValue('GoodPass1')
-    await wrapper.get('[data-testid="login-submit-btn"]').trigger('submit')
+    await wrapper.get('[data-testid="login-form"]').trigger('submit')
     await flushPromises()
 
     expect(apiClient.login).toHaveBeenLastCalledWith('ivanov', 'GoodPass1')
