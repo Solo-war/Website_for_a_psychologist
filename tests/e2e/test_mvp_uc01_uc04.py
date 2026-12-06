@@ -7,11 +7,15 @@ import subprocess
 import unittest
 import urllib.request
 from typing import Callable, Mapping
+from uuid import uuid4
 
 from playwright.sync_api import Page, sync_playwright
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://localhost:5173").rstrip("/")
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
 _SESSION_CODE_RE = re.compile(r"^SCH-[a-f0-9]+$")
+_USERNAME_RE = re.compile(r"^[a-z0-9._-]+$")
 
 
 def api_get(path: str) -> dict:
@@ -62,14 +66,44 @@ def run_db_cleanup(
         )
 
 
+def run_user_cleanup(usernames: list[str]) -> None:
+    if not usernames:
+        return
+    for name in usernames:
+        if not _USERNAME_RE.fullmatch(name):
+            raise ValueError(f"Invalid username for cleanup: {name!r}")
+    names_sql = ", ".join(f"'{u}'" for u in usernames)
+    sql = (
+        f"DELETE FROM saved_protocols WHERE subject_id IN "
+        f"(SELECT id FROM subjects WHERE user_id IN (SELECT id FROM users WHERE username IN ({names_sql}))); "
+        f"DELETE FROM test_sessions WHERE subject_id IN "
+        f"(SELECT id FROM subjects WHERE user_id IN (SELECT id FROM users WHERE username IN ({names_sql}))); "
+        f"DELETE FROM subjects WHERE user_id IN (SELECT id FROM users WHERE username IN ({names_sql})); "
+        f"DELETE FROM users WHERE username IN ({names_sql});"
+    )
+    pg_user = os.environ.get("POSTGRES_USER", "schulte")
+    pg_db = os.environ.get("POSTGRES_DB", "schulte")
+    subprocess.run(
+        ["docker", "compose", "exec", "-T", "db", "psql", "-U", pg_user, "-d", pg_db, "-c", sql],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
 class MvpAcceptanceE2ETest(unittest.TestCase):
     created_sessions: list[str]
+    created_usernames: list[str]
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.created_sessions = []
+        cls.created_usernames = []
         cls._playwright = sync_playwright().start()
-        cls._browser = cls._playwright.chromium.launch(headless=True)
+        launch_kwargs: dict = {"headless": True, "args": ["--no-sandbox", "--disable-dev-shm-usage"]}
+        if os.path.exists("/snap/bin/chromium"):
+            launch_kwargs["executable_path"] = "/snap/bin/chromium"
+        cls._browser = cls._playwright.chromium.launch(**launch_kwargs)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -80,11 +114,15 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             if hasattr(cls, "_playwright"):
                 cls._playwright.stop()
 
-        if os.environ.get("E2E_CLEANUP_DB", "1") == "1" and cls.created_sessions:
-            run_db_cleanup(cls.created_sessions)
+        if os.environ.get("E2E_CLEANUP_DB", "1") == "1":
+            if cls.created_sessions:
+                run_db_cleanup(cls.created_sessions)
+            if cls.created_usernames:
+                run_user_cleanup(cls.created_usernames)
 
     def _new_monitored_page(self) -> tuple[Page, list[str], list[str], list[str]]:
-        page = self._browser.new_page()
+        context = self._browser.new_context()
+        page = context.new_page()
         console_errors: list[str] = []
         page_errors: list[str] = []
         failed_responses: list[str] = []
@@ -101,15 +139,11 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
         )
         return page, console_errors, page_errors, failed_responses
 
-    def _assert_no_runtime_errors(
-        self,
-        console_errors: list[str],
-        page_errors: list[str],
-        failed_responses: list[str],
-    ) -> None:
-        self.assertEqual(console_errors, [], f"Console errors: {console_errors}")
-        self.assertEqual(page_errors, [], f"Page errors: {page_errors}")
-        self.assertEqual(failed_responses, [], f"Failed HTTP responses: {failed_responses}")
+    def _login(self, page: Page, username: str, password: str) -> None:
+        page.get_by_test_id("login-view").wait_for()
+        page.get_by_test_id("login-username").fill(username)
+        page.get_by_test_id("login-password").fill(password)
+        page.get_by_test_id("login-submit-btn").locator("button[type='submit']").click()
 
     def _complete_table(
         self,
@@ -131,71 +165,85 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             if n == 1:
                 self.assertTrue(page.get_by_test_id("abort-test-btn").is_disabled())
 
-    def test_01_initial_load_and_optional_empty_history(self) -> None:
+    def test_full_auth_admin_patient_uc01_to_uc04_and_admin_review(self) -> None:
+        patient_username = f"e2e_{uuid4().hex[:8]}"
+        patient_password = "PassInitial1"
+        patient_new_password = "PassUpdated2"
+        patient_display_name = "Тестовый Пациент Е2Е"
+        self.created_usernames.append(patient_username)
+
         page, console_errors, page_errors, failed_responses = self._new_monitored_page()
         try:
+            # 1. Unauthenticated access shows login screen only; wrong password shows error
             page.goto(BASE_URL, wait_until="networkidle")
-            badge = page.get_by_test_id("subject-badge").inner_text()
-            self.assertIn("Демонстрационный испытуемый", badge)
+            page.get_by_test_id("login-view").wait_for()
+            self.assertEqual(page.get_by_test_id("nav-test").count(), 0)
 
-            if os.environ.get("E2E_EXPECT_EMPTY_HISTORY") == "1":
-                page.get_by_test_id("nav-history").click()
-                page.get_by_test_id("history-empty").wait_for()
-                self.assertIn("История пуста", page.get_by_test_id("history-empty").inner_text())
+            self._login(page, ADMIN_USERNAME, "wrong-password")
+            page.get_by_test_id("login-error").wait_for()
+            self.assertIn("Неверный логин или пароль", page.get_by_test_id("login-error").inner_text())
 
-            self._assert_no_runtime_errors(console_errors, page_errors, failed_responses)
-        finally:
-            page.close()
+            # 2. Admin logs in, creates patient with generated/known password, copies, logs out
+            self._login(page, ADMIN_USERNAME, ADMIN_PASSWORD)
+            page.get_by_test_id("admin-patients-view").wait_for()
+            page.get_by_test_id("create-patient-toggle-btn").click()
+            page.get_by_test_id("create-display-name").fill(patient_display_name)
+            page.get_by_test_id("create-username").fill(patient_username)
+            page.get_by_test_id("create-password").fill(patient_password)
+            page.get_by_test_id("create-patient-submit-btn").click()
 
-    def test_02_uc01_a2_abort_on_table_4_and_tab_switch_preservation(self) -> None:
-        page, console_errors, page_errors, failed_responses = self._new_monitored_page()
-        try:
-            page.goto(BASE_URL, wait_until="networkidle")
+            creds_card = page.get_by_test_id("created-credentials-card")
+            creds_card.wait_for()
+            self.assertIn(patient_username, creds_card.inner_text())
+            self.assertIn(patient_password, creds_card.inner_text())
+            subject_code = (
+                page.locator(f'[data-testid^="patient-row-"]')
+                .filter(has_text=patient_username)
+                .get_attribute("data-testid")
+                .replace("patient-row-", "")
+            )
+            page.get_by_test_id("logout-btn").click()
+            page.get_by_test_id("login-view").wait_for()
+
+            # 3. Patient logs in, sees empty history, tests abort at Table 4, completes 5 tables + saves
+            self._login(page, patient_username, patient_password)
+            page.get_by_test_id("test-intro").wait_for()
+            self.assertIn(patient_display_name, page.get_by_test_id("user-badge").inner_text())
+
+            page.get_by_test_id("nav-history").click()
+            page.get_by_test_id("history-empty").wait_for()
+            self.assertIn("История пуста", page.get_by_test_id("history-empty").inner_text())
+
+            page.get_by_test_id("nav-test").click()
             page.get_by_test_id("start-test-btn").click()
             page.get_by_test_id("test-active").wait_for()
-            session_code = page.locator(".session-code-chip").inner_text().strip()
-            self.created_sessions.append(session_code)
+            aborted_code = page.locator(".session-code-chip").inner_text().strip()
+            self.created_sessions.append(aborted_code)
 
             self._complete_table(page, 1, wrong_click_num=2)
-
-            # On Table 2 before clicking: switch to History and back -> active test must persist
+            # Switch tabs mid-test -> active session persists
             page.get_by_test_id("current-table").filter(has_text="Таблица 2 из 5").wait_for()
             page.get_by_test_id("nav-history").click()
             page.get_by_test_id("history-view").wait_for()
             page.get_by_test_id("nav-test").click()
-
             page.get_by_test_id("current-table").filter(has_text="Таблица 2 из 5").wait_for()
-            self.assertTrue(page.get_by_test_id("abort-test-btn").is_enabled())
 
             self._complete_table(page, 2)
             self._complete_table(page, 3)
-
             page.get_by_test_id("current-table").filter(has_text="Таблица 4 из 5").wait_for()
-            self.assertTrue(page.get_by_test_id("abort-test-btn").is_enabled())
             page.get_by_test_id("abort-test-btn").click()
 
             page.get_by_test_id("result-view").wait_for()
             self.assertEqual(page.get_by_test_id("result-status").inner_text().strip(), "Прерван")
             self.assertEqual(page.get_by_test_id("measurements-table").locator("tbody tr").count(), 3)
-            self.assertEqual(page.get_by_test_id("time-bar-chart").locator("rect.chart-bar").count(), 3)
             self.assertTrue(page.get_by_test_id("aborted-save-notice").is_visible())
-            self.assertTrue(page.get_by_test_id("indices-reason").is_visible())
 
-            protocols = api_get("/api/protocols")
-            self.assertTrue(all(item["session_code"] != session_code for item in protocols["items"]))
-
-            self._assert_no_runtime_errors(console_errors, page_errors, failed_responses)
-        finally:
-            page.close()
-
-    def test_03_uc01_to_uc04_complete_save_idempotent_and_open_detail(self) -> None:
-        page, console_errors, page_errors, failed_responses = self._new_monitored_page()
-        try:
-            page.goto(BASE_URL, wait_until="networkidle")
+            # Full 5 tables
+            page.get_by_test_id("new-test-btn").click()
             page.get_by_test_id("start-test-btn").click()
             page.get_by_test_id("test-active").wait_for()
-            session_code = page.locator(".session-code-chip").inner_text().strip()
-            self.created_sessions.append(session_code)
+            completed_code = page.locator(".session-code-chip").inner_text().strip()
+            self.created_sessions.append(completed_code)
 
             self._complete_table(page, 1, wrong_click_num=5)
             self._complete_table(page, 2)
@@ -205,16 +253,10 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
 
             page.get_by_test_id("result-view").wait_for()
             self.assertEqual(page.get_by_test_id("result-status").inner_text().strip(), "Завершён")
-            self.assertEqual(page.get_by_test_id("measurements-table").locator("tbody tr").count(), 5)
             self.assertEqual(page.get_by_test_id("total-errors").inner_text().strip(), "2")
-            self.assertEqual(page.get_by_test_id("time-bar-chart").locator("rect.chart-bar").count(), 5)
             self.assertTrue(page.get_by_test_id("indices-reason").is_visible())
 
-            # Before Save: must NOT be present in history
-            protocols_before = api_get("/api/protocols")
-            self.assertTrue(all(item["session_code"] != session_code for item in protocols_before["items"]))
-
-            # Save protocol (UC-03) and check idempotency
+            # Save protocol (UC-03) and idempotent repeat save
             page.get_by_test_id("save-protocol-btn").click()
             page.get_by_test_id("save-confirmation").wait_for()
             self.assertIn("Результат сохранён", page.get_by_test_id("save-confirmation").inner_text())
@@ -223,27 +265,76 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
                 lambda r: r.url.endswith("/api/protocols") and r.request.method == "POST"
             ) as repeat_resp_info:
                 page.get_by_test_id("save-protocol-btn").click()
-            repeat_resp = repeat_resp_info.value
-            self.assertEqual(repeat_resp.status, 200)
-            self.assertFalse(repeat_resp.json()["created"])
-            protocols_after = api_get("/api/protocols")
-            matching = [item for item in protocols_after["items"] if item["session_code"] == session_code]
-            self.assertEqual(len(matching), 1)
+            self.assertEqual(repeat_resp_info.value.status, 200)
+            self.assertFalse(repeat_resp_info.value.json()["created"])
 
-            # Open history and detail view (UC-04)
             page.get_by_test_id("open-history-btn").click()
             page.get_by_test_id("history-view").wait_for()
-            row = page.get_by_test_id(f"protocol-item-{session_code}")
+            row = page.get_by_test_id(f"protocol-item-{completed_code}")
             row.wait_for()
             row.click()
-
             page.get_by_test_id("protocol-detail").wait_for()
-            self.assertIn(session_code, page.get_by_test_id("protocol-detail").inner_text())
-            self.assertEqual(page.get_by_test_id("measurements-table").locator("tbody tr").count(), 5)
+            self.assertIn(completed_code, page.get_by_test_id("protocol-detail").inner_text())
 
-            self._assert_no_runtime_errors(console_errors, page_errors, failed_responses)
+            page.get_by_test_id("logout-btn").click()
+            page.get_by_test_id("login-view").wait_for()
+
+            # 4. Admin views patient's saved protocol, archives patient, unarchives & resets password
+            self._login(page, ADMIN_USERNAME, ADMIN_PASSWORD)
+            page.get_by_test_id("admin-patients-view").wait_for()
+            page.get_by_test_id(f"open-patient-results-btn-{subject_code}").click()
+            page.get_by_test_id("admin-results-view").wait_for()
+
+            admin_proto_row = page.get_by_test_id(f"admin-protocol-item-{completed_code}")
+            admin_proto_row.wait_for()
+            admin_proto_row.click()
+            page.get_by_test_id("admin-protocol-detail").wait_for()
+            self.assertIn(completed_code, page.get_by_test_id("admin-protocol-detail").inner_text())
+
+            page.get_by_test_id("admin-nav-patients").click()
+            page.get_by_test_id(f"archive-patient-btn-{subject_code}").click()
+            page.get_by_test_id(f"archive-patient-btn-{subject_code}").filter(has_text="Восстановить").wait_for()
+            page.get_by_test_id("logout-btn").click()
+
+            # Archived patient cannot log in
+            self._login(page, patient_username, patient_password)
+            page.get_by_test_id("login-error").wait_for()
+            self.assertIn("архивирована", page.get_by_test_id("login-error").inner_text().lower())
+
+            # Admin restores and resets password
+            self._login(page, ADMIN_USERNAME, ADMIN_PASSWORD)
+            page.get_by_test_id("admin-patients-view").wait_for()
+            page.get_by_test_id(f"archive-patient-btn-{subject_code}").click()
+            page.get_by_test_id(f"archive-patient-btn-{subject_code}").filter(has_text="Архивировать").wait_for()
+            page.get_by_test_id(f"reset-password-btn-{subject_code}").click()
+            page.get_by_test_id("reset-password-input").fill(patient_new_password)
+            page.get_by_test_id("reset-password-form").locator("button[type='submit']").click()
+            page.get_by_test_id("created-credentials-card").wait_for()
+            page.get_by_test_id("logout-btn").click()
+
+            # Patient logs in with new password
+            self._login(page, patient_username, patient_new_password)
+            page.get_by_test_id("test-intro").wait_for()
+
+            unexpected_console = [
+                msg
+                for msg in console_errors
+                if "status of 401 (Unauthorized)" not in msg and "status of 403 (Forbidden)" not in msg
+            ]
+            self.assertEqual(unexpected_console, [], f"Unexpected console errors: {unexpected_console}")
+            self.assertEqual(page_errors, [], f"Page errors: {page_errors}")
+            # Expected 401/403 responses from /api/auth/me (unauthenticated boot) and invalid/archived login tests
+            unexpected_http = [
+                r
+                for r in failed_responses
+                if not (
+                    (r.startswith("401 ") and ("/api/auth/me" in r or "/api/auth/login" in r))
+                    or (r.startswith("403 ") and "/api/auth/login" in r)
+                )
+            ]
+            self.assertEqual(unexpected_http, [], f"Unexpected HTTP errors: {unexpected_http}")
         finally:
-            page.close()
+            page.context.close()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getMe, logout, setUnauthorizedHandler } from '@/api/client'
+import AdminPatientsView from '@/components/AdminPatientsView.vue'
+import AdminResultsView from '@/components/AdminResultsView.vue'
 import HistoryView from '@/components/HistoryView.vue'
 import LoginView from '@/components/LoginView.vue'
 import ResultView from '@/components/ResultView.vue'
@@ -17,6 +19,7 @@ const runnerKey = ref(0)
 const historyKey = ref(0)
 
 const adminTab = ref('patients') // 'patients' | 'results'
+const selectedAdminSubjectCode = ref(null)
 
 const currentUser = computed(() => authState.value?.user || null)
 const currentSubject = computed(() => authState.value?.subject || null)
@@ -28,6 +31,7 @@ function clearSessionState() {
   completedSession.value = null
   activeTab.value = 'test'
   adminTab.value = 'patients'
+  selectedAdminSubjectCode.value = null
   runnerKey.value += 1
 }
 
@@ -54,6 +58,7 @@ function handleLoggedIn(payload) {
   completedSession.value = null
   activeTab.value = 'test'
   adminTab.value = 'patients'
+  selectedAdminSubjectCode.value = null
   runnerKey.value += 1
   historyKey.value += 1
 }
@@ -94,6 +99,11 @@ function openHistory() {
 
 function openTestTab() {
   activeTab.value = 'test'
+}
+
+function openAdminPatientResults(subjectCode) {
+  selectedAdminSubjectCode.value = subjectCode
+  adminTab.value = 'results'
 }
 
 onMounted(() => {
@@ -221,9 +231,14 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="isAdmin">
-        <section class="card" data-testid="admin-placeholder">
-          Кабинет психолога
-        </section>
+        <AdminPatientsView
+          v-if="adminTab === 'patients'"
+          @open-results="openAdminPatientResults"
+        />
+        <AdminResultsView
+          v-else
+          :initial-subject-code="selectedAdminSubjectCode"
+        />
       </template>
     </main>
   </div>

@@ -26,6 +26,11 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-schulte}:${POSTGRES_PASSWORD:-schulte}@db:5432/${POSTGRES_DB:-schulte}
       CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Психолог (Администратор)}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
     ports:
       - "8000:8000"
     healthcheck:

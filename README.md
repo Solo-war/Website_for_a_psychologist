@@ -48,9 +48,23 @@ docker compose up -d
 docker compose down -v
 ```
 
+## Первый вход и учётные записи
+
+При первом запуске на чистой базе автоматически создаётся учётная запись администратора-психолога (демонстрационный испытуемый без пароля больше не создаётся):
+
+- **Логин по умолчанию:** `admin`
+- **Пароль по умолчанию:** `admin123` (переопределяется через `ADMIN_USERNAME` и `ADMIN_PASSWORD` в `.env` / `docker-compose.yml`)
+
+После входа под администратором создайте учётные записи пациентов (логин и пароль) во вкладке **«Пациенты»**.
+
+Дополнительные переменные окружения сервиса `backend`:
+- `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` — учётные данные администратора.
+- `COOKIE_SECURE` — `false` для локального HTTP (`http://localhost:5173`), `true` для HTTPS.
+- `SESSION_TTL_HOURS` — время жизни сессии в часах (по умолчанию `12`).
+
 ## Документация
 
-- Общий контракт API и модель данных: [`docs/mvp-contract.md`](docs/mvp-contract.md)
+- Базовый контракт MVP (UC-01–UC-04): [`docs/mvp-contract.md`](docs/mvp-contract.md)
 - Конфигурация фронтенда: [`Psyhology/README.md`](Psyhology/README.md)
 - Миграции базы данных: управляются через `Alembic` (`backend/alembic/`), автоматически применяются при старте контейнера `backend` (`alembic upgrade head`)
 
@@ -60,11 +74,11 @@ docker compose down -v
 > docker compose run --rm --no-deps backend alembic stamp 0001_initial_schema
 > docker compose up --build -d
 > ```
-> Не используйте `alembic stamp head` на старой схеме — это пропустит миграцию `0002_add_aborted_at_table_number`.
+> Не используйте `alembic stamp head` на старой схеме — это пропустит миграции `0002` и `0003`.
 
-## Проверка и подготовка к демонстрации
+## Проверка
 
-Сброс базы в чистое состояние перед показом (удаляет том `postgres_data` и пересоздаёт демонстрационного испытуемого):
+Сброс базы в чистое состояние (удаляет том `postgres_data` и пересоздаёт администратора):
 
 ```bash
 docker compose down -v && docker compose up --build -d
@@ -82,9 +96,9 @@ docker compose exec -T backend pytest -v
 npm --prefix Psyhology test
 ```
 
-Запуск сквозной приёмочной проверки браузером (`Playwright`, для чистой БД с проверкой «История пуста»):
+Запуск сквозной приёмочной проверки браузером (`Playwright`):
 
 ```bash
-E2E_EXPECT_EMPTY_HISTORY=1 .venv/bin/python -m unittest discover -s tests/e2e -p "test_*.py" -v
+.venv/bin/python -m unittest discover -s tests/e2e -p "test_*.py" -v
 ```
 
