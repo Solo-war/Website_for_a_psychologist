@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from app.auth_service import revoke_user_sessions
+from app.errors import AppError
+from app.models import SavedProtocol, Subject, User
+from app.schemas import (
+    AdminPatientCreateRequest,
+    AdminPatientItem,
+    AdminPatientUpdateRequest,
+)
+from app.security import hash_password
+from app.services import ensure_utc, query_subject_protocols, utcnow
+
+
+def _load_non_demo_subject(db: Session, subject_code: str) -> Subject:
+    stmt = (
+        select(Subject)
+        .options(joinedload(Subject.user))
+        .where(
+            Subject.subject_code == subject_code,
+            Subject.is_demo.is_(False),
+        )
+    )
+    subject = db.execute(stmt).scalar_one_or_none()
+    if subject is None:
+        raise AppError(
+            404,
+            "SUBJECT_NOT_FOUND",
+            f"Пациент с кодом '{subject_code}' не найден.",
+        )
+    return subject
+
+
+def _count_saved_protocols(db: Session, subject_id: int) -> int:
+    count = db.scalar(
+        select(func.count(SavedProtocol.id)).where(SavedProtocol.subject_id == subject_id)
+    )
+    return int(count or 0)
+
+
+def _to_admin_patient_item(subject: Subject, saved_protocols_count: int) -> AdminPatientItem:
+    return AdminPatientItem(
+        id=subject.id,
+        subject_code=subject.subject_code,
+        display_name=subject.display_name,
+        username=subject.user.username if subject.user is not None else None,
+        is_archived=subject.is_archived,
+        created_at=ensure_utc(subject.created_at) or utcnow(),
+        saved_protocols_count=saved_protocols_count,
+    )
+
+
+def list_patients(
+    db: Session,
+    *,
+    include_archived: bool = True,
+    search: str | None = None,
+) -> list[AdminPatientItem]:
+    """List non-demo patients ordered active-first, then newest-first."""
+    counts_subq = (
+        select(
+            SavedProtocol.subject_id.label("subject_id"),
+            func.count(SavedProtocol.id).label("protocols_count"),
+        )
+        .group_by(SavedProtocol.subject_id)
+        .subquery()
+    )
+
+    stmt = (
+        select(
+            Subject,
+            User.username,
+            func.coalesce(counts_subq.c.protocols_count, 0).label("saved_protocols_count"),
+        )
+        .outerjoin(User, Subject.user_id == User.id)
+        .outerjoin(counts_subq, Subject.id == counts_subq.c.subject_id)
+        .where(Subject.is_demo.is_(False))
+    )
+
+    if not include_archived:
+        stmt = stmt.where(Subject.is_archived.is_(False))
+
+    stmt = stmt.order_by(
+        Subject.is_archived.asc(),
+        Subject.created_at.desc(),
+        Subject.id.desc(),
+    )
+
+    needle = search.strip().casefold() if search is not None else ""
+    rows = db.execute(stmt).all()
+    items: list[AdminPatientItem] = []
+    for subject, username, saved_protocols_count in rows:
+        if needle:
+            haystack = (
+                subject.display_name.casefold(),
+                (username or "").casefold(),
+                subject.subject_code.casefold(),
+            )
+            if not any(needle in field for field in haystack):
+                continue
+        items.append(
+            AdminPatientItem(
+                id=subject.id,
+                subject_code=subject.subject_code,
+                display_name=subject.display_name,
+                username=username,
+                is_archived=subject.is_archived,
+                created_at=ensure_utc(subject.created_at) or utcnow(),
+                saved_protocols_count=int(saved_protocols_count or 0),
+            )
+        )
+    return items
+
+
+def create_patient(db: Session, payload: AdminPatientCreateRequest) -> AdminPatientItem:
+    """Create a patient User and linked Subject in one transaction."""
+    existing_user = db.scalar(select(User).where(User.username == payload.username))
+    if existing_user is not None:
+        raise AppError(
+            409,
+            "USERNAME_TAKEN",
+            f"Логин '{payload.username}' уже занят.",
+        )
+
+    user = User(
+        username=payload.username,
+        password_hash=hash_password(payload.password),
+        role="patient",
+        display_name=payload.display_name,
+        is_active=True,
+    )
+    db.add(user)
+    db.flush()
+
+    subject = Subject(
+        subject_code=f"SUBJ-{uuid4().hex[:10]}",
+        display_name=payload.display_name,
+        user_id=user.id,
+        is_demo=False,
+        is_archived=False,
+    )
+    db.add(subject)
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError(
+            409,
+            "USERNAME_TAKEN",
+            f"Логин '{payload.username}' уже занят.",
+        ) from exc
+
+    loaded = _load_non_demo_subject(db, subject.subject_code)
+    return _to_admin_patient_item(loaded, 0)
+
+
+def update_patient(
+    db: Session,
+    subject_code: str,
+    payload: AdminPatientUpdateRequest,
+) -> AdminPatientItem:
+    """Update patient display_name and/or username."""
+    subject = _load_non_demo_subject(db, subject_code)
+
+    if payload.username is not None:
+        if subject.user is None:
+            raise AppError(
+                409,
+                "LEGACY_SUBJECT_NO_ACCOUNT",
+                "У исторической записи испытуемого отсутствует учётная запись для входа.",
+            )
+        conflict = db.scalar(
+            select(User).where(
+                User.username == payload.username,
+                User.id != subject.user.id,
+            )
+        )
+        if conflict is not None:
+            raise AppError(
+                409,
+                "USERNAME_TAKEN",
+                f"Логин '{payload.username}' уже занят.",
+            )
+        subject.user.username = payload.username
+
+    if payload.display_name is not None:
+        subject.display_name = payload.display_name
+        if subject.user is not None:
+            subject.user.display_name = payload.display_name
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError(
+            409,
+            "USERNAME_TAKEN",
+            "Указанный логин уже занят.",
+        ) from exc
+
+    loaded = _load_non_demo_subject(db, subject_code)
+    return _to_admin_patient_item(loaded, _count_saved_protocols(db, loaded.id))
+
+
+def reset_patient_password(db: Session, subject_code: str, new_password: str) -> None:
+    """Reset a patient's password and immediately revoke all active auth sessions."""
+    subject = _load_non_demo_subject(db, subject_code)
+    if subject.user is None:
+        raise AppError(
+            409,
+            "LEGACY_SUBJECT_NO_ACCOUNT",
+            "У исторической записи испытуемого отсутствует учётная запись для смены пароля.",
+        )
+
+    subject.user.password_hash = hash_password(new_password)
+    revoke_user_sessions(db, subject.user.id)
+    db.commit()
+
+
+def set_patient_archived(
+    db: Session,
+    subject_code: str,
+    is_archived: bool,
+) -> AdminPatientItem:
+    """Archive or restore a patient account, revoking sessions on archival."""
+    subject = _load_non_demo_subject(db, subject_code)
+    if subject.user is None:
+        raise AppError(
+            409,
+            "LEGACY_SUBJECT_NO_ACCOUNT",
+            "У исторической записи испытуемого отсутствует учётная запись для архивации.",
+        )
+
+    subject.is_archived = is_archived
+    subject.user.is_active = not is_archived
+    if is_archived:
+        revoke_user_sessions(db, subject.user.id)
+
+    db.commit()
+    loaded = _load_non_demo_subject(db, subject_code)
+    return _to_admin_patient_item(loaded, _count_saved_protocols(db, loaded.id))
+
+
+def list_patient_protocols(
+    db: Session,
+    subject_code: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[Subject, list[SavedProtocol], int]:
+    """List saved protocols of any non-demo patient (active or archived) for psychologist."""
+    subject = _load_non_demo_subject(db, subject_code)
+    protocols, total = query_subject_protocols(db, subject.id, limit=limit, offset=offset)
+    return subject, protocols, total
+
+
+def get_admin_protocol(db: Session, session_code: str) -> SavedProtocol:
+    """Return a saved protocol for any non-demo patient for psychologist viewing."""
+    stmt = (
+        select(SavedProtocol)
+        .options(joinedload(SavedProtocol.subject))
+        .where(SavedProtocol.session_code == session_code)
+    )
+    protocol = db.execute(stmt).scalar_one_or_none()
+    if protocol is None or protocol.subject is None or protocol.subject.is_demo:
+        raise AppError(
+            404,
+            "PROTOCOL_NOT_FOUND",
+            f"Сохранённый протокол для сеанса '{session_code}' не найден.",
+        )
+    return protocol

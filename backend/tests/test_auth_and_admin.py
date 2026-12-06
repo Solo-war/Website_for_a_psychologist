@@ -190,3 +190,306 @@ def test_archived_patient_cannot_login_and_expired_cookie_returns_401(client) ->
     expired_resp = client.get("/api/auth/me")
     assert expired_resp.status_code == 401
     assert expired_resp.json()["error"]["code"] == "UNAUTHENTICATED"
+
+
+def _login_as_admin(client) -> None:
+    from app.config import settings
+
+    resp = client.post(
+        "/api/auth/login",
+        json={"username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD},
+    )
+    assert resp.status_code == 200
+
+
+def test_admin_endpoints_enforce_role_guard(client) -> None:
+    assert client.get("/api/admin/patients").status_code == 401
+
+    _login_as_admin(client)
+    create_resp = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Петров П.П.", "username": "petrov", "password": "Password1"},
+    )
+    assert create_resp.status_code == 201
+    client.post("/api/auth/logout")
+
+    # Log in as patient and try accessing admin routes -> 403
+    assert (
+        client.post("/api/auth/login", json={"username": "petrov", "password": "Password1"}).status_code
+        == 200
+    )
+    for method, url, body in [
+        ("GET", "/api/admin/patients", None),
+        ("POST", "/api/admin/patients", {"display_name": "X", "username": "xxx", "password": "Password1"}),
+    ]:
+        resp = client.request(method, url, json=body)
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_admin_create_list_search_and_update_patient(client) -> None:
+    _login_as_admin(client)
+
+    # Validation error for short password / invalid username
+    bad_user = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Тест", "username": "bad user!", "password": "Password1"},
+    )
+    assert bad_user.status_code == 422
+    assert bad_user.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    bad_pass = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Тест", "username": "valid_user", "password": "123"},
+    )
+    assert bad_pass.status_code == 422
+
+    first = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Иванов И.И.", "username": "  Ivanov.1 ", "password": "Password1"},
+    )
+    assert first.status_code == 201
+    p1 = first.json()
+    assert p1["subject_code"].startswith("SUBJ-")
+    assert p1["username"] == "ivanov.1"
+    assert p1["is_archived"] is False
+    assert p1["saved_protocols_count"] == 0
+
+    dup = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Другой", "username": "IVANOV.1", "password": "Password1"},
+    )
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "USERNAME_TAKEN"
+
+    second = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Сидорова А.А.", "username": "sidorova", "password": "Password2"},
+    )
+    assert second.status_code == 201
+    p2 = second.json()
+
+    # Archive p2 so active sorting places p1 before archived p2
+    arch = client.post(
+        f"/api/admin/patients/{p2['subject_code']}/archive",
+        json={"is_archived": True},
+    )
+    assert arch.status_code == 200
+    assert arch.json()["is_archived"] is True
+
+    all_resp = client.get("/api/admin/patients")
+    assert all_resp.status_code == 200
+    assert [item["subject_code"] for item in all_resp.json()["items"]] == [
+        p1["subject_code"],
+        p2["subject_code"],
+    ]
+
+    active_only = client.get("/api/admin/patients", params={"include_archived": "false"})
+    assert [item["subject_code"] for item in active_only.json()["items"]] == [p1["subject_code"]]
+
+    search_resp = client.get("/api/admin/patients", params={"search": "Сидор"})
+    assert [item["subject_code"] for item in search_resp.json()["items"]] == [p2["subject_code"]]
+
+    # Update p1 display_name and username, and verify conflict against p2
+    conflict_patch = client.patch(
+        f"/api/admin/patients/{p1['subject_code']}",
+        json={"username": "SIDOROVA"},
+    )
+    assert conflict_patch.status_code == 409
+    assert conflict_patch.json()["error"]["code"] == "USERNAME_TAKEN"
+
+    ok_patch = client.patch(
+        f"/api/admin/patients/{p1['subject_code']}",
+        json={"display_name": "Иванов И.П.", "username": "ivanov.new"},
+    )
+    assert ok_patch.status_code == 200
+    assert ok_patch.json()["display_name"] == "Иванов И.П."
+    assert ok_patch.json()["username"] == "ivanov.new"
+
+
+def test_admin_password_reset_and_archive_revoke_active_sessions_and_preserve_protocols(
+    client,
+) -> None:
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    _login_as_admin(client)
+    created = client.post(
+        "/api/admin/patients",
+        json={"display_name": "Козлов К.К.", "username": "kozlov", "password": "OldPassword1"},
+    ).json()
+    subject_code = created["subject_code"]
+
+    # Patient logs in via separate TestClient (separate cookie jar) and saves a protocol
+    with TestClient(main_module.app) as patient_client:
+        assert (
+            patient_client.post(
+                "/api/auth/login",
+                json={"username": "kozlov", "password": "OldPassword1"},
+            ).status_code
+            == 200
+        )
+        session_code = patient_client.post("/api/sessions").json()["session_code"]
+        for t in range(1, 6):
+            assert (
+                patient_client.post(
+                    f"/api/sessions/{session_code}/tables",
+                    json={"table_number": t, "duration_ms": 10000 + t * 500, "errors_count": 0},
+                ).status_code
+                == 200
+            )
+        assert (
+            patient_client.post("/api/protocols", json={"session_code": session_code}).status_code
+            == 201
+        )
+
+        # Admin resets password -> existing patient cookie is immediately invalidated
+        reset_resp = client.post(
+            f"/api/admin/patients/{subject_code}/password",
+            json={"password": "NewPassword2"},
+        )
+        assert reset_resp.status_code == 200
+        assert patient_client.get("/api/auth/me").status_code == 401
+        assert (
+            patient_client.post(
+                "/api/auth/login",
+                json={"username": "kozlov", "password": "OldPassword1"},
+            ).status_code
+            == 401
+        )
+        assert (
+            patient_client.post(
+                "/api/auth/login",
+                json={"username": "kozlov", "password": "NewPassword2"},
+            ).status_code
+            == 200
+        )
+
+        # Admin archives patient -> existing patient cookie is immediately invalidated
+        arch_resp = client.post(
+            f"/api/admin/patients/{subject_code}/archive",
+            json={"is_archived": True},
+        )
+        assert arch_resp.status_code == 200
+        assert patient_client.get("/api/auth/me").status_code == 401
+        relogin_arch = patient_client.post(
+            "/api/auth/login",
+            json={"username": "kozlov", "password": "NewPassword2"},
+        )
+        assert relogin_arch.status_code == 403
+        assert relogin_arch.json()["error"]["code"] == "ACCOUNT_ARCHIVED"
+
+        # Admin can still read archived patient's saved protocols (UC-08 / UC-09)
+        admin_protos = client.get(f"/api/admin/patients/{subject_code}/protocols")
+        assert admin_protos.status_code == 200
+        assert admin_protos.json()["total"] == 1
+        assert admin_protos.json()["items"][0]["session_code"] == session_code
+
+        admin_detail = client.get(f"/api/admin/protocols/{session_code}")
+        assert admin_detail.status_code == 200
+        assert admin_detail.json()["session_code"] == session_code
+
+        # Unarchive restores login
+        unarch_resp = client.post(
+            f"/api/admin/patients/{subject_code}/archive",
+            json={"is_archived": False},
+        )
+        assert unarch_resp.status_code == 200
+        assert (
+            patient_client.post(
+                "/api/auth/login",
+                json={"username": "kozlov", "password": "NewPassword2"},
+            ).status_code
+            == 200
+        )
+
+
+def test_admin_hides_demo_subject_and_handles_legacy_null_user(client) -> None:
+    import app.db as db_module
+    from app.models import SavedProtocol, Subject, TestSession
+
+    with db_module.SessionLocal() as db:
+        demo = Subject(
+            subject_code="demo-subject",
+            display_name="Демонстрационный испытуемый",
+            user_id=None,
+            is_demo=True,
+            is_archived=False,
+        )
+        legacy = Subject(
+            subject_code="SUBJ-legacy",
+            display_name="Архивный без логина",
+            user_id=None,
+            is_demo=False,
+            is_archived=False,
+        )
+        db.add_all([demo, legacy])
+        db.flush()
+
+        for subj, scode, pcode in [
+            (demo, "SCH-demo1", "PRT-demo1"),
+            (legacy, "SCH-leg1", "PRT-leg1"),
+        ]:
+            ts = TestSession(
+                session_code=scode,
+                subject_id=subj.id,
+                status="completed",
+                mode="standard_5x5",
+                conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+            )
+            db.add(ts)
+            db.flush()
+            db.add(
+                SavedProtocol(
+                    protocol_code=pcode,
+                    session_id=ts.id,
+                    session_code=scode,
+                    subject_id=subj.id,
+                    status="completed",
+                    conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+                    measurements=[{"table_number": 1, "duration_ms": 1000, "errors_count": 0}],
+                    total_duration_ms=1000,
+                    total_errors=0,
+                    indices={"available": False, "er": None, "vr": None, "pu": None, "reason": "N/A"},
+                    tested_at=datetime.now(timezone.utc),
+                )
+            )
+        db.commit()
+
+    _login_as_admin(client)
+
+    list_resp = client.get("/api/admin/patients")
+    assert list_resp.status_code == 200
+    items = list_resp.json()["items"]
+    assert len(items) == 1
+    assert items[0]["subject_code"] == "SUBJ-legacy"
+    assert items[0]["username"] is None
+    assert items[0]["saved_protocols_count"] == 1
+
+    # Demo subject is hidden from all admin endpoints
+    assert client.get("/api/admin/patients/demo-subject/protocols").status_code == 404
+    assert client.get("/api/admin/protocols/SCH-demo1").status_code == 404
+    assert (
+        client.post("/api/admin/patients/demo-subject/password", json={"password": "Password1"}).status_code
+        == 404
+    )
+
+    # Legacy subject protocols are readable, but password/archive reject with 409 LEGACY_SUBJECT_NO_ACCOUNT
+    leg_protos = client.get("/api/admin/patients/SUBJ-legacy/protocols")
+    assert leg_protos.status_code == 200
+    assert leg_protos.json()["total"] == 1
+    assert client.get("/api/admin/protocols/SCH-leg1").status_code == 200
+
+    pw_err = client.post(
+        "/api/admin/patients/SUBJ-legacy/password",
+        json={"password": "Password1"},
+    )
+    assert pw_err.status_code == 409
+    assert pw_err.json()["error"]["code"] == "LEGACY_SUBJECT_NO_ACCOUNT"
+
+    arch_err = client.post(
+        "/api/admin/patients/SUBJ-legacy/archive",
+        json={"is_archived": True},
+    )
+    assert arch_err.status_code == 409
+    assert arch_err.json()["error"]["code"] == "LEGACY_SUBJECT_NO_ACCOUNT"

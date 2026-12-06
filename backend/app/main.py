@@ -9,11 +9,21 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.admin_service import (
+    create_patient,
+    get_admin_protocol,
+    list_patient_protocols,
+    list_patients,
+    reset_patient_password,
+    set_patient_archived,
+    update_patient,
+)
 from app.auth_service import (
     authenticate_user,
     build_auth_me_response,
     create_auth_session,
     get_current_user,
+    require_admin,
     require_patient,
     revoke_session_by_token,
 )
@@ -24,6 +34,12 @@ from app.models import SavedProtocol, TestSession, User
 from app.schemas import (
     STATUS_LABELS,
     AbortSessionRequest,
+    AdminArchiveRequest,
+    AdminPasswordResetRequest,
+    AdminPatientCreateRequest,
+    AdminPatientItem,
+    AdminPatientListResponse,
+    AdminPatientUpdateRequest,
     AuthMeResponse,
     HealthResponse,
     IndicesBlock,
@@ -290,6 +306,88 @@ def get_protocol(
 ) -> ProtocolResponse:
     assert current_user.subject is not None
     protocol = get_saved_protocol(db, session_code, current_user.subject)
+    return _build_protocol_response(protocol)
+
+
+@api_router.get("/admin/patients", response_model=AdminPatientListResponse)
+def admin_list_patients(
+    include_archived: bool = Query(default=True),
+    search: str | None = Query(default=None),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminPatientListResponse:
+    items = list_patients(db, include_archived=include_archived, search=search)
+    return AdminPatientListResponse(total=len(items), items=items)
+
+
+@api_router.post(
+    "/admin/patients",
+    response_model=AdminPatientItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def admin_create_patient(
+    payload: AdminPatientCreateRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminPatientItem:
+    return create_patient(db, payload)
+
+
+@api_router.patch("/admin/patients/{subject_code}", response_model=AdminPatientItem)
+def admin_update_patient(
+    subject_code: str,
+    payload: AdminPatientUpdateRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminPatientItem:
+    return update_patient(db, subject_code, payload)
+
+
+@api_router.post("/admin/patients/{subject_code}/password", response_model=LogoutResponse)
+def admin_reset_patient_password(
+    subject_code: str,
+    payload: AdminPasswordResetRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> LogoutResponse:
+    reset_patient_password(db, subject_code, payload.password)
+    return LogoutResponse(status="ok")
+
+
+@api_router.post("/admin/patients/{subject_code}/archive", response_model=AdminPatientItem)
+def admin_archive_patient(
+    subject_code: str,
+    payload: AdminArchiveRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminPatientItem:
+    return set_patient_archived(db, subject_code, payload.is_archived)
+
+
+@api_router.get("/admin/patients/{subject_code}/protocols", response_model=ProtocolListResponse)
+def admin_list_patient_protocols(
+    subject_code: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ProtocolListResponse:
+    subject, protocols, total = list_patient_protocols(
+        db,
+        subject_code,
+        limit=limit,
+        offset=offset,
+    )
+    return _build_protocol_list_response(subject, protocols, total, limit, offset)
+
+
+@api_router.get("/admin/protocols/{session_code}", response_model=ProtocolResponse)
+def admin_get_protocol(
+    session_code: str,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ProtocolResponse:
+    protocol = get_admin_protocol(db, session_code)
     return _build_protocol_response(protocol)
 
 

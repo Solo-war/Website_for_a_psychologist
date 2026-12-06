@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 UNAVAILABLE_INDICES_REASON = (
     "Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта."
@@ -182,3 +182,95 @@ class ProtocolListResponse(BaseModel):
     limit: int
     offset: int
     items: list[ProtocolListItem]
+
+
+_USERNAME_PATTERN = r"^[a-z0-9._-]{3,64}$"
+
+
+def _validate_and_normalize_username(value: str) -> str:
+    import re
+    from app.security import normalize_username
+
+    normalized = normalize_username(value)
+    if not re.fullmatch(_USERNAME_PATTERN, normalized):
+        raise ValueError(
+            "Логин должен содержать от 3 до 64 символов: латинские буквы, цифры, '.', '_' или '-'."
+        )
+    return normalized
+
+
+def _validate_display_name(value: str) -> str:
+    stripped = value.strip()
+    if not stripped or len(stripped) > 255:
+        raise ValueError("Имя пациента должно содержать от 1 до 255 символов.")
+    return stripped
+
+
+class AdminPatientCreateRequest(BaseModel):
+    """Payload to create a new patient account by psychologist."""
+
+    display_name: str = Field(..., min_length=1, max_length=255)
+    username: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=6, max_length=256)
+
+    @field_validator("display_name")
+    @classmethod
+    def check_display_name(cls, value: str) -> str:
+        return _validate_display_name(value)
+
+    @field_validator("username")
+    @classmethod
+    def check_username(cls, value: str) -> str:
+        return _validate_and_normalize_username(value)
+
+
+class AdminPatientUpdateRequest(BaseModel):
+    """Payload to update patient display_name and/or username."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=255)
+    username: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("display_name")
+    @classmethod
+    def check_display_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_display_name(value)
+
+    @field_validator("username")
+    @classmethod
+    def check_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_and_normalize_username(value)
+
+
+class AdminPasswordResetRequest(BaseModel):
+    """Payload to reset a patient's password."""
+
+    password: str = Field(..., min_length=6, max_length=256)
+
+
+class AdminArchiveRequest(BaseModel):
+    """Payload to archive or restore a patient account."""
+
+    is_archived: bool
+
+
+class AdminPatientItem(BaseModel):
+    """Patient item returned in admin patient management endpoints."""
+
+    id: int
+    subject_code: str
+    display_name: str
+    username: str | None
+    is_archived: bool
+    created_at: datetime
+    saved_protocols_count: int
+
+
+class AdminPatientListResponse(BaseModel):
+    """List of patients for admin cabinet."""
+
+    total: int
+    items: list[AdminPatientItem]
