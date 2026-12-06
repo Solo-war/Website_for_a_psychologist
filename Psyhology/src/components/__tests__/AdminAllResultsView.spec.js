@@ -246,4 +246,50 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
 
     wrapper.unmount()
   })
+
+  it('synchronizes includeArchived checkbox with archived patient selection', async () => {
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+
+    // Uncheck includeArchived while all patients selected -> sends includeArchived: false
+    await wrapper.get('[data-testid="summary-include-archived"]').setValue(false)
+    await flushPromises()
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ subjectCode: '', includeArchived: false }),
+    )
+
+    // Selecting archived patient auto-enables includeArchived so results aren't hidden
+    await wrapper.get('[data-testid="summary-patient-filter"]').setValue('SUBJ-petrov')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="summary-include-archived"]').element.checked).toBe(true)
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ subjectCode: 'SUBJ-petrov', includeArchived: true }),
+    )
+
+    // Unchecking includeArchived while archived patient is selected resets patient filter to all
+    await wrapper.get('[data-testid="summary-include-archived"]').setValue(false)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="summary-patient-filter"]').element.value).toBe('')
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ subjectCode: '', includeArchived: false }),
+    )
+
+    wrapper.unmount()
+  })
+
+  it('clears stale averages when a subsequent filtered summary request fails', async () => {
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="avg-er"]').text()).toBe('20.00 с')
+
+    apiClient.getAdminProtocolsSummary.mockRejectedValueOnce(new Error('Ошибка сети'))
+    await wrapper.get('[data-testid="summary-patient-filter"]').setValue('SUBJ-ivanov')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Ошибка сети')
+    expect(wrapper.find('[data-testid="admin-summary-averages"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
 })

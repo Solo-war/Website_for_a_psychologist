@@ -106,10 +106,29 @@ async function loadSummary(resetOffset = false) {
       offset: offset.value,
     })
   } catch (err) {
+    summary.value = null
     loadError.value = err?.message || 'Не удалось загрузить сводку результатов.'
   } finally {
     isLoading.value = false
   }
+}
+
+function handlePatientFilterChange() {
+  const chosen = patients.value.find((p) => p.subject_code === subjectCode.value)
+  if (chosen?.is_archived) {
+    includeArchived.value = true
+  }
+  loadSummary(true)
+}
+
+function handleIncludeArchivedChange() {
+  if (!includeArchived.value && subjectCode.value) {
+    const chosen = patients.value.find((p) => p.subject_code === subjectCode.value)
+    if (chosen?.is_archived) {
+      subjectCode.value = ''
+    }
+  }
+  loadSummary(true)
 }
 
 function handleFilterChange() {
@@ -233,7 +252,7 @@ onMounted(() => {
               v-model="subjectCode"
               class="filter-input"
               data-testid="summary-patient-filter"
-              @change="handleFilterChange"
+              @change="handlePatientFilterChange"
             >
               <option value="">Все пациенты</option>
               <option v-for="p in patients" :key="p.subject_code" :value="p.subject_code">
@@ -272,7 +291,7 @@ onMounted(() => {
                 v-model="includeArchived"
                 type="checkbox"
                 data-testid="summary-include-archived"
-                @change="handleFilterChange"
+                @change="handleIncludeArchivedChange"
               />
               <span>Показывать архивных</span>
             </label>
@@ -296,7 +315,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <section class="card panel-card" data-testid="admin-summary-averages">
+      <section v-if="!loadError" class="card panel-card" data-testid="admin-summary-averages">
         <div class="averages-header">
           <h3 class="section-heading">Средние показатели по выборке</h3>
           <span class="badge badge-neutral tabular-nums" data-testid="avg-protocols-count">
