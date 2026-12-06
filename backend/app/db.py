@@ -5,12 +5,13 @@ import time
 from collections.abc import Generator
 from typing import Any
 
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import create_engine, delete, event, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.config import settings
+from app.security import hash_password, normalize_username, verify_password
 
 logger = logging.getLogger(__name__)
 
@@ -54,32 +55,58 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def seed_demo_subject(db: Session) -> None:
-    """Ensure the default demo subject exists idempotently."""
-    from app.models import Subject
+def sync_admin_user(db: Session):
+    """Ensure the single admin account exists and matches configured env credentials."""
+    from app.models import AuthSession, User
 
-    existing = db.scalar(select(Subject).where(Subject.subject_code == DEMO_SUBJECT_CODE))
-    if existing is not None:
-        return
+    target_username = normalize_username(settings.ADMIN_USERNAME)
+    target_display_name = settings.ADMIN_DISPLAY_NAME.strip() or "Психолог (Администратор)"
 
-    demo_subject = Subject(
-        subject_code=DEMO_SUBJECT_CODE,
-        display_name=DEMO_SUBJECT_NAME,
-        is_demo=True,
-        is_archived=False,
-    )
-    db.add(demo_subject)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
+    admin = db.scalar(select(User).where(User.role == "admin"))
+    if admin is None:
+        admin = User(
+            username=target_username,
+            password_hash=hash_password(settings.ADMIN_PASSWORD),
+            role="admin",
+            display_name=target_display_name,
+            is_active=True,
+        )
+        db.add(admin)
+        try:
+            db.commit()
+            db.refresh(admin)
+            return admin
+        except IntegrityError:
+            db.rollback()
+            admin = db.scalar(select(User).where(User.role == "admin"))
+            if admin is None:
+                raise
+
+    credentials_changed = False
+    if admin.username != target_username:
+        admin.username = target_username
+        credentials_changed = True
+    if not verify_password(settings.ADMIN_PASSWORD, admin.password_hash):
+        admin.password_hash = hash_password(settings.ADMIN_PASSWORD)
+        credentials_changed = True
+    if admin.display_name != target_display_name:
+        admin.display_name = target_display_name
+    if not admin.is_active:
+        admin.is_active = True
+
+    if credentials_changed:
+        db.execute(delete(AuthSession).where(AuthSession.user_id == admin.id))
+
+    db.commit()
+    db.refresh(admin)
+    return admin
 
 
 def init_db(
     max_retries: int | None = None,
     retry_delay: float | None = None,
 ) -> None:
-    """Wait for database readiness, create tables, and seed demo subject."""
+    """Wait for database readiness, create tables in SQLite tests, and sync single admin."""
     import app.models  # noqa: F401
 
     retries = settings.DB_INIT_MAX_RETRIES if max_retries is None else max_retries
@@ -93,7 +120,7 @@ def init_db(
             if engine.dialect.name == "sqlite":
                 Base.metadata.create_all(bind=engine)
             with SessionLocal() as db:
-                seed_demo_subject(db)
+                sync_admin_user(db)
             return
         except OperationalError as exc:
             last_error = exc

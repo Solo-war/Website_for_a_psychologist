@@ -22,6 +22,21 @@ class Settings(BaseSettings):
     DB_INIT_MAX_RETRIES: int = 15
     DB_INIT_RETRY_DELAY_SECONDS: float = 2.0
 
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = "admin123"
+    ADMIN_DISPLAY_NAME: str = "Психолог (Администратор)"
+
+    COOKIE_NAME: str = "schulte_session"
+    COOKIE_SECURE: bool = False
+    SESSION_TTL_HOURS: int = 12
+
+    @field_validator("ADMIN_USERNAME", "ADMIN_PASSWORD", mode="after")
+    @classmethod
+    def validate_non_empty_admin_credential(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("Admin credential environment variable must not be empty")
+        return value
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: Any) -> list[str]:
