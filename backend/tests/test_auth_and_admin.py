@@ -114,3 +114,79 @@ def test_sync_admin_user_updates_single_admin_and_revokes_sessions(
         assert db.scalars(select(AuthSession)).all() == []
 
     test_engine.dispose()
+
+
+def test_auth_login_me_logout_and_case_normalization(client) -> None:
+    from app.config import settings
+
+    assert client.get("/api/auth/me").status_code == 401
+
+    bad_resp = client.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
+    assert bad_resp.status_code == 401
+    assert bad_resp.json()["error"]["code"] == "INVALID_CREDENTIALS"
+
+    login_resp = client.post(
+        "/api/auth/login",
+        json={"username": "  ADMIN ", "password": settings.ADMIN_PASSWORD},
+    )
+    assert login_resp.status_code == 200
+    assert login_resp.json()["user"]["role"] == "admin"
+    assert login_resp.json()["subject"] is None
+    set_cookie = login_resp.headers.get("set-cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "samesite=lax" in set_cookie.lower()
+
+    me_resp = client.get("/api/auth/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["user"]["username"] == "admin"
+
+    logout_resp = client.post("/api/auth/logout")
+    assert logout_resp.status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_archived_patient_cannot_login_and_expired_cookie_returns_401(client) -> None:
+    import app.db as db_module
+    from app.models import AuthSession, Subject, User
+    from app.security import hash_password, hash_session_token
+
+    with db_module.SessionLocal() as db:
+        user = User(
+            username="archived_p",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Архивный",
+            is_active=False,
+        )
+        db.add(user)
+        db.flush()
+        db.add(
+            Subject(
+                subject_code="SUBJ-arch1",
+                display_name="Архивный",
+                user_id=user.id,
+                is_demo=False,
+                is_archived=True,
+            )
+        )
+        raw_expired = "expired-token-123"
+        db.add(
+            AuthSession(
+                token_hash=hash_session_token(raw_expired),
+                user_id=user.id,
+                expires_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+            )
+        )
+        db.commit()
+
+    arch_resp = client.post(
+        "/api/auth/login",
+        json={"username": "archived_p", "password": "Pass1234"},
+    )
+    assert arch_resp.status_code == 403
+    assert arch_resp.json()["error"]["code"] == "ACCOUNT_ARCHIVED"
+
+    client.cookies.set("schulte_session", "expired-token-123")
+    expired_resp = client.get("/api/auth/me")
+    assert expired_resp.status_code == 401
+    assert expired_resp.json()["error"]["code"] == "UNAUTHENTICATED"

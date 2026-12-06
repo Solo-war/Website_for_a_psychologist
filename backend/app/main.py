@@ -2,23 +2,33 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Body, Depends, FastAPI, Query, status
+from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.auth_service import (
+    authenticate_user,
+    build_auth_me_response,
+    create_auth_session,
+    get_current_user,
+    revoke_session_by_token,
+)
 from app.config import settings
 from app.db import DEMO_SUBJECT_CODE, get_db, init_db
 from app.errors import AppError, register_exception_handlers
-from app.models import SavedProtocol, TestSession
+from app.models import SavedProtocol, TestSession, User
 from app.schemas import (
     STATUS_LABELS,
     AbortSessionRequest,
+    AuthMeResponse,
     CreateSessionRequest,
     HealthResponse,
     IndicesBlock,
+    LoginRequest,
+    LogoutResponse,
     ProtocolListItem,
     ProtocolListResponse,
     ProtocolResponse,
@@ -118,6 +128,42 @@ def health_check(db: Session = Depends(get_db)) -> HealthResponse:
     except SQLAlchemyError as exc:
         raise AppError(503, "DATABASE_UNAVAILABLE", "База данных недоступна.") from exc
     return HealthResponse(status="ok", database="ok")
+
+
+@api_router.post("/auth/login", response_model=AuthMeResponse)
+def login(
+    payload: LoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthMeResponse:
+    user = authenticate_user(db, payload.username, payload.password)
+    raw_token, _auth_session = create_auth_session(db, user)
+    response.set_cookie(
+        key=settings.COOKIE_NAME,
+        value=raw_token,
+        httponly=True,
+        samesite="lax",
+        secure=settings.COOKIE_SECURE,
+        path="/",
+        max_age=settings.SESSION_TTL_HOURS * 3600,
+    )
+    return build_auth_me_response(user)
+
+
+@api_router.post("/auth/logout", response_model=LogoutResponse)
+def logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> LogoutResponse:
+    revoke_session_by_token(db, request.cookies.get(settings.COOKIE_NAME))
+    response.delete_cookie(key=settings.COOKIE_NAME, path="/")
+    return LogoutResponse(status="ok")
+
+
+@api_router.get("/auth/me", response_model=AuthMeResponse)
+def get_me(current_user: User = Depends(get_current_user)) -> AuthMeResponse:
+    return build_auth_me_response(current_user)
 
 
 @api_router.get("/subjects/demo", response_model=SubjectResponse)

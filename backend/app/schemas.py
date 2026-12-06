@@ -101,6 +101,37 @@ class HealthResponse(BaseModel):
     database: str
 
 
+class LoginRequest(BaseModel):
+    """Credentials payload for logging in."""
+
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class AuthUserResponse(BaseModel):
+    """Authenticated user account summary."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    role: Literal["admin", "patient"]
+    display_name: str
+
+
+class AuthMeResponse(BaseModel):
+    """Current authenticated user and linked patient subject (if role == 'patient')."""
+
+    user: AuthUserResponse
+    subject: SubjectResponse | None = None
+
+
+class LogoutResponse(BaseModel):
+    """Logout confirmation payload."""
+
+    status: str = "ok"
+
+
 class CreateSessionRequest(BaseModel):
     """Optional request payload for creating a new session."""
 
