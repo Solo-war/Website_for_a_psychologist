@@ -213,6 +213,7 @@ describe('Admin UI views', () => {
     expect(wrapper.find('[data-testid="admin-nav-patients"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="admin-nav-results"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="admin-nav-all-results"]').exists()).toBe(true)
+    expect(wrapper.find('.header-controls [data-testid="logout-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="nav-test"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="nav-history"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="admin-patients-view"]').exists()).toBe(true)
@@ -242,7 +243,8 @@ describe('Admin UI views', () => {
     expect(detail.find('[data-testid="measurements-table"]').exists()).toBe(true)
 
     const indicesBlock = detail.get('[data-testid="indices-block"]')
-    expect(indicesBlock.text()).toContain('Доступны')
+    expect(indicesBlock.text()).not.toContain('Доступны')
+    expect(indicesBlock.find('[data-testid="indices-unavailable-badge"]').exists()).toBe(false)
     expect(indicesBlock.text()).toContain('12.00 с')
     expect(indicesBlock.text()).toContain('1.00')
     expect(indicesBlock.text()).toContain('1.04')

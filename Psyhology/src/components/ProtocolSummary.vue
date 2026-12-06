@@ -121,8 +121,12 @@ function formatIndexValue(value, suffix = '') {
     <section class="summary-section indices-card" data-testid="indices-block" aria-labelledby="indices-heading">
       <div class="indices-header">
         <h3 id="indices-heading" class="section-title">Психофизиологические индексы (ЭР, ВР, ПУ)</h3>
-        <span class="badge" :class="indicesAvailable ? 'badge-available' : 'badge-neutral'">
-          {{ indicesAvailable ? 'Доступны' : 'Недоступны' }}
+        <span
+          v-if="!indicesAvailable"
+          class="badge badge-neutral"
+          data-testid="indices-unavailable-badge"
+        >
+          Недоступны
         </span>
       </div>
 
@@ -329,10 +333,5 @@ function formatIndexValue(value, suffix = '') {
 .index-hint {
   font-size: 0.76rem;
   color: var(--text-muted);
-}
-
-.badge-available {
-  background-color: rgba(22, 101, 52, 0.12);
-  color: #166534;
 }
 </style>

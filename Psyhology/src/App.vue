@@ -19,7 +19,7 @@ const completedSession = ref(null)
 const runnerKey = ref(0)
 const historyKey = ref(0)
 
-const adminTab = ref('patients') // 'patients' | 'results'
+const adminTab = ref('patients') // 'patients' | 'results' | 'all-results'
 const selectedAdminSubjectCode = ref(null)
 
 const currentUser = computed(() => authState.value?.user || null)
@@ -319,6 +319,7 @@ onBeforeUnmount(() => {
 
 .header-controls {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.65rem;
@@ -326,6 +327,7 @@ onBeforeUnmount(() => {
 
 .nav-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   background-color: var(--bg-page);
@@ -364,6 +366,7 @@ onBeforeUnmount(() => {
 }
 
 .btn-logout {
+  margin-left: auto;
   padding: 0.46rem 0.9rem;
   font-size: 0.875rem;
 }

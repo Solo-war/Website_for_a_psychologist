@@ -213,7 +213,10 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
     expect(apiClient.getAdminProtocol).toHaveBeenCalledWith('SCH-1')
     const detail = wrapper.get('[data-testid="admin-all-protocol-detail"]')
     expect(detail.text()).toContain('PRT-1')
-    expect(detail.get('[data-testid="indices-block"]').text()).toContain('24.00 с')
+    const detailIndices = detail.get('[data-testid="indices-block"]')
+    expect(detailIndices.text()).toContain('24.00 с')
+    expect(detailIndices.text()).not.toContain('Доступны')
+    expect(detailIndices.find('[data-testid="indices-unavailable-badge"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="summary-back-to-list-btn"]').trigger('click')
     expect(wrapper.find('[data-testid="admin-all-protocol-detail"]').exists()).toBe(false)
@@ -238,7 +241,8 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
       },
     })
 
-    expect(wrapper.get('[data-testid="indices-block"]').text()).toContain('Недоступны')
+    const badge = wrapper.get('[data-testid="indices-unavailable-badge"]')
+    expect(badge.text()).toBe('Недоступны')
     expect(wrapper.get('[data-testid="indices-block"]').text()).toContain('Недоступно')
     expect(wrapper.get('[data-testid="indices-reason"]').text()).toContain(
       'после завершения всех 5 таблиц',

@@ -237,6 +237,8 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             self.assertEqual(page.get_by_test_id("result-status").inner_text().strip(), "Прерван")
             self.assertEqual(page.get_by_test_id("measurements-table").locator("tbody tr").count(), 3)
             self.assertTrue(page.get_by_test_id("aborted-save-notice").is_visible())
+            self.assertTrue(page.get_by_test_id("indices-unavailable-badge").is_visible())
+            self.assertIn("Недоступны", page.get_by_test_id("indices-unavailable-badge").inner_text())
 
             # Full 5 tables
             page.get_by_test_id("new-test-btn").click()
@@ -255,7 +257,8 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             self.assertEqual(page.get_by_test_id("result-status").inner_text().strip(), "Завершён")
             self.assertEqual(page.get_by_test_id("total-errors").inner_text().strip(), "2")
             result_indices = page.get_by_test_id("indices-block")
-            self.assertIn("Доступны", result_indices.inner_text())
+            self.assertNotIn("Доступны", result_indices.inner_text())
+            self.assertEqual(page.get_by_test_id("indices-unavailable-badge").count(), 0)
             self.assertEqual(page.get_by_test_id("indices-reason").count(), 0)
             self.assertNotIn("Недоступно", result_indices.inner_text())
 
@@ -278,17 +281,28 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             row.click()
             page.get_by_test_id("protocol-detail").wait_for()
             self.assertIn(completed_code, page.get_by_test_id("protocol-detail").inner_text())
-            self.assertIn(
-                "Доступны",
-                page.get_by_test_id("protocol-detail").get_by_test_id("indices-block").inner_text(),
-            )
+            history_indices = page.get_by_test_id("protocol-detail").get_by_test_id("indices-block")
+            self.assertNotIn("Доступны", history_indices.inner_text())
+            self.assertEqual(page.get_by_test_id("indices-unavailable-badge").count(), 0)
 
             page.get_by_test_id("logout-btn").click()
             page.get_by_test_id("login-view").wait_for()
 
-            # 4. Admin views patient's saved protocol, opens all-results summary tab & verifies averages, archives patient
+            # 4. Admin views patient's saved protocol, verifies logout right alignment & all-results summary tab, archives patient
             self._login(page, ADMIN_USERNAME, ADMIN_PASSWORD)
             page.get_by_test_id("admin-patients-view").wait_for()
+            logout_box = page.get_by_test_id("logout-btn").bounding_box()
+            nav_box = page.locator(".nav-tabs").bounding_box()
+            topbar_box = page.locator(".topbar-inner").bounding_box()
+            self.assertIsNotNone(logout_box)
+            self.assertIsNotNone(nav_box)
+            self.assertIsNotNone(topbar_box)
+            self.assertGreaterEqual(logout_box["x"], nav_box["x"] + nav_box["width"])
+            self.assertGreaterEqual(
+                logout_box["x"] + logout_box["width"],
+                topbar_box["x"] + topbar_box["width"] - 32,
+            )
+
             page.get_by_test_id(f"open-patient-results-btn-{subject_code}").click()
             page.get_by_test_id("admin-results-view").wait_for()
 
@@ -298,7 +312,8 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             page.get_by_test_id("admin-protocol-detail").wait_for()
             self.assertIn(completed_code, page.get_by_test_id("admin-protocol-detail").inner_text())
             admin_indices = page.get_by_test_id("admin-protocol-detail").get_by_test_id("indices-block")
-            self.assertIn("Доступны", admin_indices.inner_text())
+            self.assertNotIn("Доступны", admin_indices.inner_text())
+            self.assertEqual(page.get_by_test_id("indices-unavailable-badge").count(), 0)
             self.assertNotIn("Недоступно", admin_indices.inner_text())
 
             # Switch to "Все результаты" summary & averaging tab
