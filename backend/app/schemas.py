@@ -132,12 +132,6 @@ class LogoutResponse(BaseModel):
     status: str = "ok"
 
 
-class CreateSessionRequest(BaseModel):
-    """Optional request payload for creating a new session."""
-
-    subject_code: str = Field(default="demo-subject", min_length=1, max_length=64)
-
-
 class RecordTableRequest(BaseModel):
     """Request payload to record a completed table measurement."""
 

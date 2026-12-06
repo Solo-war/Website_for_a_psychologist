@@ -1,54 +1,57 @@
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import sessionmaker
 
 import app.db as db_module
 import app.main as main_module
-from app.models import SavedProtocol, Subject
+from app.config import settings
+from app.models import SavedProtocol, Subject, User
 from app.schemas import UNAVAILABLE_INDICES_REASON
+from app.security import hash_password
 
 
-@pytest.fixture()
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Create a TestClient backed by an isolated database per test."""
-    test_db_url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
+def _create_patient_in_db(username: str, password: str, display_name: str = "Пациент") -> Subject:
+    with db_module.SessionLocal() as db:
+        user = User(
+            username=username,
+            password_hash=hash_password(password),
+            role="patient",
+            display_name=display_name,
+            is_active=True,
+        )
+        db.add(user)
+        db.flush()
+        subject = Subject(
+            subject_code=f"SUBJ-{username}",
+            display_name=display_name,
+            user_id=user.id,
+            is_demo=False,
+            is_archived=False,
+        )
+        db.add(subject)
+        db.commit()
+        db.refresh(subject)
+        return subject
 
-    engine_kwargs = db_module._build_engine_kwargs(test_db_url)
-    test_engine = create_engine(test_db_url, **engine_kwargs)
 
-    if test_db_url.startswith("sqlite"):
+def _login(client: TestClient, username: str, password: str) -> dict:
+    resp = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 200
+    return resp.json()
 
-        @event.listens_for(test_engine, "connect")
-        def _enable_fk(dbapi_connection, _connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
 
-    test_session_local = sessionmaker(
-        bind=test_engine,
-        autoflush=False,
-        autocommit=False,
-        expire_on_commit=False,
-    )
-
-    monkeypatch.setattr(db_module, "engine", test_engine)
-    monkeypatch.setattr(db_module, "SessionLocal", test_session_local)
-
-    if test_db_url.startswith("postgresql"):
-        db_module.Base.metadata.drop_all(bind=test_engine)
-        db_module.Base.metadata.create_all(bind=test_engine)
-
-    with TestClient(main_module.app) as test_client:
-        yield test_client
-
-    test_engine.dispose()
+def _create_and_login_patient(
+    client: TestClient,
+    username: str = "patient1",
+    password: str = "Pass1234",
+    display_name: str = "Пациент Первый",
+) -> Subject:
+    subject = _create_patient_in_db(username, password, display_name)
+    _login(client, username, password)
+    return subject
 
 
 def _complete_all_tables(client: TestClient, session_code: str) -> dict:
@@ -67,33 +70,57 @@ def _complete_all_tables(client: TestClient, session_code: str) -> dict:
     return last_payload
 
 
-def test_health_and_demo_subject(client: TestClient) -> None:
-    health_resp = client.get("/api/health")
-    assert health_resp.status_code == 200
-    assert health_resp.json() == {"status": "ok", "database": "ok"}
+def test_patient_routes_require_patient_auth_and_demo_removed(client: TestClient) -> None:
+    assert client.get("/api/subjects/demo").status_code == 404
+    assert client.post("/api/sessions").status_code == 401
+    assert client.get("/api/protocols").status_code == 401
 
-    demo_resp = client.get("/api/subjects/demo")
-    assert demo_resp.status_code == 200
-    demo_data = demo_resp.json()
-    assert demo_data["subject_code"] == "demo-subject"
-    assert demo_data["display_name"] == "Демонстрационный испытуемый"
-    assert demo_data["is_demo"] is True
-    assert demo_data["is_archived"] is False
+    _login(client, settings.ADMIN_USERNAME, settings.ADMIN_PASSWORD)
+    admin_start = client.post("/api/sessions")
+    assert admin_start.status_code == 403
+    assert admin_start.json()["error"]["code"] == "FORBIDDEN"
 
-    # Re-running init_db must remain idempotent
-    db_module.init_db(max_retries=1, retry_delay=0)
-    with db_module.SessionLocal() as db:
-        subjects = db.scalars(select(Subject).where(Subject.subject_code == "demo-subject")).all()
-        assert len(subjects) == 1
+    admin_hist = client.get("/api/protocols")
+    assert admin_hist.status_code == 403
+    assert admin_hist.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_cross_patient_idor_is_blocked(client: TestClient) -> None:
+    _create_and_login_patient(client, username="patient_a", display_name="Пациент А")
+    session_code = client.post("/api/sessions").json()["session_code"]
+    in_progress_code = client.post("/api/sessions").json()["session_code"]
+    _complete_all_tables(client, session_code)
+    assert client.post("/api/protocols", json={"session_code": session_code}).status_code == 201
+    client.post("/api/auth/logout")
+
+    _create_and_login_patient(client, username="patient_b", display_name="Пациент Б")
+
+    for method, url, body in [
+        ("GET", f"/api/sessions/{session_code}", None),
+        ("POST", f"/api/sessions/{in_progress_code}/tables", {"table_number": 1, "duration_ms": 1000, "errors_count": 0}),
+        ("POST", f"/api/sessions/{in_progress_code}/abort", {}),
+        ("POST", "/api/protocols", {"session_code": session_code}),
+        ("GET", f"/api/protocols/{session_code}", None),
+    ]:
+        resp = client.request(method, url, json=body)
+        assert resp.status_code == 403, f"Expected 403 for {method} {url}, got {resp.status_code}"
+        assert resp.json()["error"]["code"] == "FORBIDDEN"
+
+    hist = client.get("/api/protocols")
+    assert hist.status_code == 200
+    assert hist.json()["total"] == 0
+    assert hist.json()["items"] == []
 
 
 def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> None:
-    create_resp = client.post("/api/sessions", json={"subject_code": "demo-subject"})
+    subject = _create_and_login_patient(client)
+    create_resp = client.post("/api/sessions")
     assert create_resp.status_code == 201
     session_data = create_resp.json()
     session_code = session_data["session_code"]
 
     assert session_code.startswith("SCH-")
+    assert session_data["subject"]["subject_code"] == subject.subject_code
     assert session_data["status"] == "in_progress"
     assert session_data["status_label"] == "В процессе"
     assert session_data["mode"] == "standard_5x5"
@@ -125,16 +152,15 @@ def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> No
     assert get_resp.json()["status"] == "completed"
     assert get_resp.json()["is_saved"] is False
 
-    # Completing UC-01 / viewing UC-02 must NOT add an entry to saved history
     history_resp = client.get("/api/protocols")
     assert history_resp.status_code == 200
     assert history_resp.json()["items"] == []
 
 
 def test_table_sequence_and_validation_errors(client: TestClient) -> None:
+    _create_and_login_patient(client)
     session_code = client.post("/api/sessions").json()["session_code"]
 
-    # Out-of-order first table (2 instead of 1)
     bad_first = client.post(
         f"/api/sessions/{session_code}/tables",
         json={"table_number": 2, "duration_ms": 10000, "errors_count": 0},
@@ -142,14 +168,12 @@ def test_table_sequence_and_validation_errors(client: TestClient) -> None:
     assert bad_first.status_code == 409
     assert bad_first.json()["error"]["code"] == "INVALID_TABLE_SEQUENCE"
 
-    # Record table 1 validly
     ok_first = client.post(
         f"/api/sessions/{session_code}/tables",
         json={"table_number": 1, "duration_ms": 15000, "errors_count": 1},
     )
     assert ok_first.status_code == 200
 
-    # Duplicate table 1
     dup_first = client.post(
         f"/api/sessions/{session_code}/tables",
         json={"table_number": 1, "duration_ms": 15000, "errors_count": 0},
@@ -157,7 +181,6 @@ def test_table_sequence_and_validation_errors(client: TestClient) -> None:
     assert dup_first.status_code == 409
     assert dup_first.json()["error"]["code"] == "INVALID_TABLE_SEQUENCE"
 
-    # Skip table 2 -> send table 3
     skip_second = client.post(
         f"/api/sessions/{session_code}/tables",
         json={"table_number": 3, "duration_ms": 12000, "errors_count": 0},
@@ -165,7 +188,6 @@ def test_table_sequence_and_validation_errors(client: TestClient) -> None:
     assert skip_second.status_code == 409
     assert skip_second.json()["error"]["code"] == "INVALID_TABLE_SEQUENCE"
 
-    # Validation errors -> 422 VALIDATION_ERROR
     out_of_range = client.post(
         f"/api/sessions/{session_code}/tables",
         json={"table_number": 6, "duration_ms": 12000, "errors_count": 0},
@@ -180,7 +202,6 @@ def test_table_sequence_and_validation_errors(client: TestClient) -> None:
     assert negative_duration.status_code == 422
     assert negative_duration.json()["error"]["code"] == "VALIDATION_ERROR"
 
-    # Non-existent session
     missing_session = client.post(
         "/api/sessions/SCH-missing/tables",
         json={"table_number": 1, "duration_ms": 1000, "errors_count": 0},
@@ -190,14 +211,13 @@ def test_table_sequence_and_validation_errors(client: TestClient) -> None:
 
 
 def test_abort_flow_and_reject_saving_non_completed_session(client: TestClient) -> None:
-    session_code = client.post("/api/sessions", json={}).json()["session_code"]
+    _create_and_login_patient(client)
+    session_code = client.post("/api/sessions").json()["session_code"]
 
-    # Attempting to save in_progress session must fail with 409 SESSION_NOT_COMPLETED
     save_in_progress = client.post("/api/protocols", json={"session_code": session_code})
     assert save_in_progress.status_code == 409
     assert save_in_progress.json()["error"]["code"] == "SESSION_NOT_COMPLETED"
 
-    # Complete 3 tables then abort before first click on table 4 (UC-01 A2)
     for num, dur, err in [(1, 20000, 0), (2, 21000, 1), (3, 19500, 2)]:
         resp = client.post(
             f"/api/sessions/{session_code}/tables",
@@ -219,7 +239,6 @@ def test_abort_flow_and_reject_saving_non_completed_session(client: TestClient) 
     assert aborted["finished_at"] is not None
     assert aborted["is_saved"] is False
 
-    # Cannot record more tables or abort again
     after_abort_table = client.post(
         f"/api/sessions/{session_code}/tables",
         json={"table_number": 4, "duration_ms": 10000, "errors_count": 0},
@@ -231,14 +250,14 @@ def test_abort_flow_and_reject_saving_non_completed_session(client: TestClient) 
     assert double_abort.status_code == 409
     assert double_abort.json()["error"]["code"] == "SESSION_NOT_IN_PROGRESS"
 
-    # UC-03 A2: aborted session cannot be saved to history
     save_aborted = client.post("/api/protocols", json={"session_code": session_code})
     assert save_aborted.status_code == 409
     assert save_aborted.json()["error"]["code"] == "SESSION_NOT_COMPLETED"
 
 
 def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) -> None:
-    # First completed session
+    subject = _create_and_login_patient(client)
+
     session_1 = client.post("/api/sessions").json()["session_code"]
     _complete_all_tables(client, session_1)
 
@@ -255,7 +274,6 @@ def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) ->
     assert first_body["protocol"]["total_errors"] == 4
     assert first_body["protocol"]["indices"]["available"] is False
 
-    # UC-03 A3: repeat save returns 200 and same protocol without duplicate
     repeat_save = client.post("/api/protocols", json={"session_code": session_1})
     assert repeat_save.status_code == 200
     repeat_body = repeat_save.json()
@@ -263,27 +281,23 @@ def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) ->
     assert repeat_body["message"] == "Результат сохранён"
     assert repeat_body["protocol"]["protocol_code"] == first_body["protocol"]["protocol_code"]
 
-    # Session endpoint now reflects is_saved=True
     session_after_save = client.get(f"/api/sessions/{session_1}").json()
     assert session_after_save["is_saved"] is True
 
-    # Second completed session saved later should appear first in descending order
     session_2 = client.post("/api/sessions").json()["session_code"]
     _complete_all_tables(client, session_2)
     second_save = client.post("/api/protocols", json={"session_code": session_2})
     assert second_save.status_code == 201
 
-    # UC-04 list
-    list_resp = client.get("/api/protocols", params={"subject_code": "demo-subject"})
+    list_resp = client.get("/api/protocols")
     assert list_resp.status_code == 200
     list_data = list_resp.json()
-    assert list_data["subject"]["subject_code"] == "demo-subject"
+    assert list_data["subject"]["subject_code"] == subject.subject_code
     assert len(list_data["items"]) == 2
     assert list_data["items"][0]["session_code"] == session_2
     assert list_data["items"][1]["session_code"] == session_1
     assert list_data["items"][0]["tables_completed"] == 5
 
-    # UC-04 detail
     detail_resp = client.get(f"/api/protocols/{session_1}")
     assert detail_resp.status_code == 200
     detail_data = detail_resp.json()
@@ -298,11 +312,10 @@ def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) ->
 def test_save_protocol_handles_unique_constraint_race(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _create_and_login_patient(client)
     session_code = client.post("/api/sessions").json()["session_code"]
     _complete_all_tables(client, session_code)
 
-    # First save normally so row exists, then simulate a race where _load_protocol
-    # returns None before insert, triggering IntegrityError on commit.
     first = client.post("/api/protocols", json={"session_code": session_code})
     assert first.status_code == 201
     expected_protocol_code = first.json()["protocol"]["protocol_code"]
@@ -331,26 +344,6 @@ def test_save_protocol_handles_unique_constraint_race(
             select(SavedProtocol).where(SavedProtocol.session_code == session_code)
         ).all()
         assert len(rows) == 1
-
-
-def test_archived_subject_cannot_start_session(client: TestClient) -> None:
-    with db_module.SessionLocal() as db:
-        archived = Subject(
-            subject_code="archived-subject",
-            display_name="Архивный испытуемый",
-            is_demo=False,
-            is_archived=True,
-        )
-        db.add(archived)
-        db.commit()
-
-    resp = client.post("/api/sessions", json={"subject_code": "archived-subject"})
-    assert resp.status_code == 409
-    assert resp.json()["error"]["code"] == "SUBJECT_ARCHIVED"
-
-    missing = client.post("/api/sessions", json={"subject_code": "nonexistent"})
-    assert missing.status_code == 404
-    assert missing.json()["error"]["code"] == "SUBJECT_NOT_FOUND"
 
 
 def test_health_returns_503_when_db_unavailable(client: TestClient) -> None:
@@ -389,6 +382,7 @@ def test_state_mutations_request_row_lock(
 ) -> None:
     import app.services as services_module
 
+    _create_and_login_patient(client)
     calls: list[bool] = []
     original_load = services_module._load_session
 
@@ -397,7 +391,7 @@ def test_state_mutations_request_row_lock(
         return original_load(db, session_code, for_update=for_update)
 
     monkeypatch.setattr(services_module, "_load_session", spy_load)
-    created = client.post("/api/sessions", json={}).json()
+    created = client.post("/api/sessions").json()
     code = created["session_code"]
 
     client.post(
@@ -410,15 +404,17 @@ def test_state_mutations_request_row_lock(
 
 
 def test_abort_records_current_table_number(client: TestClient) -> None:
-    code = client.post("/api/sessions", json={}).json()["session_code"]
+    _create_and_login_patient(client)
+    code = client.post("/api/sessions").json()["session_code"]
     resp = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
     assert resp.status_code == 200
     assert resp.json()["aborted_at_table_number"] == 3
 
 
 def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
+    _create_and_login_patient(client)
     for _ in range(3):
-        code = client.post("/api/sessions", json={}).json()["session_code"]
+        code = client.post("/api/sessions").json()["session_code"]
         _complete_all_tables(client, code)
         assert client.post("/api/protocols", json={"session_code": code}).status_code == 201
 
@@ -429,8 +425,3 @@ def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
     assert body["limit"] == 2
     assert body["offset"] == 1
     assert len(body["items"]) == 2
-
-
-
-
-

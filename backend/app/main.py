@@ -14,17 +14,17 @@ from app.auth_service import (
     build_auth_me_response,
     create_auth_session,
     get_current_user,
+    require_patient,
     revoke_session_by_token,
 )
 from app.config import settings
-from app.db import DEMO_SUBJECT_CODE, get_db, init_db
+from app.db import get_db, init_db
 from app.errors import AppError, register_exception_handlers
 from app.models import SavedProtocol, TestSession, User
 from app.schemas import (
     STATUS_LABELS,
     AbortSessionRequest,
     AuthMeResponse,
-    CreateSessionRequest,
     HealthResponse,
     IndicesBlock,
     LoginRequest,
@@ -45,7 +45,6 @@ from app.services import (
     compute_measurements_summary,
     create_test_session,
     ensure_utc,
-    get_active_demo_subject,
     get_saved_protocol,
     get_test_session,
     list_subject_protocols,
@@ -92,6 +91,36 @@ def _build_protocol_response(protocol: SavedProtocol) -> ProtocolResponse:
         indices=IndicesBlock.model_validate(protocol.indices),
         tested_at=ensure_utc(protocol.tested_at) or utcnow(),
         saved_at=ensure_utc(protocol.saved_at) or utcnow(),
+    )
+
+
+def _build_protocol_list_response(
+    subject,
+    protocols: list[SavedProtocol],
+    total: int,
+    limit: int,
+    offset: int,
+) -> ProtocolListResponse:
+    items = [
+        ProtocolListItem(
+            protocol_code=item.protocol_code,
+            session_code=item.session_code,
+            status="completed",
+            status_label=STATUS_LABELS["completed"],
+            total_duration_ms=item.total_duration_ms,
+            total_errors=item.total_errors,
+            tables_completed=len(item.measurements),
+            tested_at=ensure_utc(item.tested_at) or utcnow(),
+            saved_at=ensure_utc(item.saved_at) or utcnow(),
+        )
+        for item in protocols
+    ]
+    return ProtocolListResponse(
+        subject=SubjectResponse.model_validate(subject),
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=items,
     )
 
 
@@ -166,23 +195,17 @@ def get_me(current_user: User = Depends(get_current_user)) -> AuthMeResponse:
     return build_auth_me_response(current_user)
 
 
-@api_router.get("/subjects/demo", response_model=SubjectResponse)
-def get_demo_subject(db: Session = Depends(get_db)) -> SubjectResponse:
-    subject = get_active_demo_subject(db)
-    return SubjectResponse.model_validate(subject)
-
-
 @api_router.post(
     "/sessions",
     response_model=SessionResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def create_session(
-    payload: CreateSessionRequest | None = Body(default=None),
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> SessionResponse:
-    subject_code = payload.subject_code if payload is not None else DEMO_SUBJECT_CODE
-    session = create_test_session(db, subject_code)
+    assert current_user.subject is not None
+    session = create_test_session(db, current_user.subject)
     return _build_session_response(session)
 
 
@@ -190,9 +213,11 @@ def create_session(
 def record_table_measurement(
     session_code: str,
     payload: RecordTableRequest,
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> SessionResponse:
-    session = record_session_table(db, session_code, payload)
+    assert current_user.subject is not None
+    session = record_session_table(db, session_code, current_user.subject, payload)
     return _build_session_response(session)
 
 
@@ -200,18 +225,22 @@ def record_table_measurement(
 def abort_session(
     session_code: str,
     payload: AbortSessionRequest | None = Body(default=None),
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> SessionResponse:
-    session = abort_test_session(db, session_code, payload)
+    assert current_user.subject is not None
+    session = abort_test_session(db, session_code, current_user.subject, payload)
     return _build_session_response(session)
 
 
 @api_router.get("/sessions/{session_code}", response_model=SessionResponse)
 def get_session(
     session_code: str,
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> SessionResponse:
-    session = get_test_session(db, session_code)
+    assert current_user.subject is not None
+    session = get_test_session(db, session_code, current_user.subject)
     return _build_session_response(session)
 
 
@@ -222,9 +251,11 @@ def get_session(
 )
 def save_protocol(
     payload: SaveProtocolRequest,
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
-    created, protocol = save_session_protocol(db, payload.session_code)
+    assert current_user.subject is not None
+    created, protocol = save_session_protocol(db, payload.session_code, current_user.subject)
     body = SaveProtocolResponse(
         created=created,
         message="Результат сохранён",
@@ -236,46 +267,29 @@ def save_protocol(
 
 @api_router.get("/protocols", response_model=ProtocolListResponse)
 def list_protocols(
-    subject_code: str = Query(default=DEMO_SUBJECT_CODE),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> ProtocolListResponse:
-    subject, total, protocols = list_subject_protocols(
+    assert current_user.subject is not None
+    protocols, total = list_subject_protocols(
         db,
-        subject_code,
+        current_user.subject,
         limit=limit,
         offset=offset,
     )
-    items = [
-        ProtocolListItem(
-            protocol_code=item.protocol_code,
-            session_code=item.session_code,
-            status="completed",
-            status_label=STATUS_LABELS["completed"],
-            total_duration_ms=item.total_duration_ms,
-            total_errors=item.total_errors,
-            tables_completed=len(item.measurements),
-            tested_at=ensure_utc(item.tested_at) or utcnow(),
-            saved_at=ensure_utc(item.saved_at) or utcnow(),
-        )
-        for item in protocols
-    ]
-    return ProtocolListResponse(
-        subject=SubjectResponse.model_validate(subject),
-        total=total,
-        limit=limit,
-        offset=offset,
-        items=items,
-    )
+    return _build_protocol_list_response(current_user.subject, protocols, total, limit, offset)
 
 
 @api_router.get("/protocols/{session_code}", response_model=ProtocolResponse)
 def get_protocol(
     session_code: str,
+    current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> ProtocolResponse:
-    protocol = get_saved_protocol(db, session_code)
+    assert current_user.subject is not None
+    protocol = get_saved_protocol(db, session_code, current_user.subject)
     return _build_protocol_response(protocol)
 
 

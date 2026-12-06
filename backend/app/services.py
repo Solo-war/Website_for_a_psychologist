@@ -7,7 +7,6 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.db import DEMO_SUBJECT_CODE
 from app.errors import AppError
 from app.models import SavedProtocol, SessionTableMeasurement, Subject, TestSession
 from app.schemas import (
@@ -80,33 +79,18 @@ def _load_protocol(db: Session, session_code: str) -> SavedProtocol | None:
     return db.execute(stmt).scalar_one_or_none()
 
 
-def get_active_demo_subject(db: Session) -> Subject:
-    """Return the active demo subject or raise SUBJECT_NOT_FOUND."""
-    subject = db.scalar(
-        select(Subject).where(
-            Subject.subject_code == DEMO_SUBJECT_CODE,
-            Subject.is_archived.is_(False),
-        )
-    )
-    if subject is None:
-        raise AppError(404, "SUBJECT_NOT_FOUND", "Демонстрационный испытуемый не найден.")
-    return subject
+def _ensure_session_owner(session: TestSession, subject: Subject) -> None:
+    if session.subject_id != subject.id:
+        raise AppError(403, "FORBIDDEN", "Нет доступа к чужому сеансу или протоколу.")
 
 
-def create_test_session(db: Session, subject_code: str) -> TestSession:
+def create_test_session(db: Session, subject: Subject) -> TestSession:
     """Create a new in-progress Schulte test session for an active subject."""
-    subject = db.scalar(select(Subject).where(Subject.subject_code == subject_code))
-    if subject is None:
-        raise AppError(
-            404,
-            "SUBJECT_NOT_FOUND",
-            f"Испытуемый с кодом '{subject_code}' не найден.",
-        )
     if subject.is_archived:
         raise AppError(
             409,
             "SUBJECT_ARCHIVED",
-            f"Невозможно начать тест: испытуемый '{subject_code}' архивирован.",
+            f"Невозможно начать тест: испытуемый '{subject.subject_code}' архивирован.",
         )
 
     conditions = TestConditions()
@@ -130,6 +114,7 @@ def create_test_session(db: Session, subject_code: str) -> TestSession:
 def record_session_table(
     db: Session,
     session_code: str,
+    subject: Subject,
     payload: RecordTableRequest,
 ) -> TestSession:
     """Record a single completed table measurement and complete the session on table 5."""
@@ -140,6 +125,7 @@ def record_session_table(
             "SESSION_NOT_FOUND",
             f"Сеанс '{session_code}' не найден.",
         )
+    _ensure_session_owner(session, subject)
     if session.status != "in_progress":
         raise AppError(
             409,
@@ -198,6 +184,7 @@ def record_session_table(
 def abort_test_session(
     db: Session,
     session_code: str,
+    subject: Subject,
     payload: AbortSessionRequest | None = None,
 ) -> TestSession:
     """Abort an in-progress test session."""
@@ -208,6 +195,7 @@ def abort_test_session(
             "SESSION_NOT_FOUND",
             f"Сеанс '{session_code}' не найден.",
         )
+    _ensure_session_owner(session, subject)
     if session.status != "in_progress":
         raise AppError(
             409,
@@ -228,8 +216,8 @@ def abort_test_session(
     return loaded
 
 
-def get_test_session(db: Session, session_code: str) -> TestSession:
-    """Return an existing test session or raise SESSION_NOT_FOUND."""
+def get_test_session(db: Session, session_code: str, subject: Subject) -> TestSession:
+    """Return an existing test session owned by subject or raise SESSION_NOT_FOUND/FORBIDDEN."""
     session = _load_session(db, session_code)
     if session is None:
         raise AppError(
@@ -237,10 +225,15 @@ def get_test_session(db: Session, session_code: str) -> TestSession:
             "SESSION_NOT_FOUND",
             f"Сеанс '{session_code}' не найден.",
         )
+    _ensure_session_owner(session, subject)
     return session
 
 
-def save_session_protocol(db: Session, session_code: str) -> tuple[bool, SavedProtocol]:
+def save_session_protocol(
+    db: Session,
+    session_code: str,
+    subject: Subject,
+) -> tuple[bool, SavedProtocol]:
     """Idempotently save a completed session into saved_protocols."""
     session = _load_session(db, session_code)
     if session is None:
@@ -249,6 +242,7 @@ def save_session_protocol(db: Session, session_code: str) -> tuple[bool, SavedPr
             "SESSION_NOT_FOUND",
             f"Сеанс '{session_code}' не найден.",
         )
+    _ensure_session_owner(session, subject)
     if session.status != "completed":
         raise AppError(
             409,
@@ -296,39 +290,42 @@ def save_session_protocol(db: Session, session_code: str) -> tuple[bool, SavedPr
     return True, loaded_protocol
 
 
-def list_subject_protocols(
+def query_subject_protocols(
     db: Session,
-    subject_code: str,
+    subject_id: int,
     *,
     limit: int = 50,
     offset: int = 0,
-) -> tuple[Subject, int, list[SavedProtocol]]:
-    """Return subject, total count, and paginated saved protocols ordered newest-first."""
-    subject = db.scalar(select(Subject).where(Subject.subject_code == subject_code))
-    if subject is None:
-        raise AppError(
-            404,
-            "SUBJECT_NOT_FOUND",
-            f"Испытуемый с кодом '{subject_code}' не найден.",
-        )
-
+) -> tuple[list[SavedProtocol], int]:
+    """Return paginated saved protocols and total count for a subject_id ordered newest-first."""
     total = db.scalar(
-        select(func.count(SavedProtocol.id)).where(SavedProtocol.subject_id == subject.id)
+        select(func.count(SavedProtocol.id)).where(SavedProtocol.subject_id == subject_id)
     )
     protocols = list(
         db.scalars(
             select(SavedProtocol)
-            .where(SavedProtocol.subject_id == subject.id)
+            .where(SavedProtocol.subject_id == subject_id)
             .order_by(SavedProtocol.saved_at.desc(), SavedProtocol.id.desc())
             .limit(limit)
             .offset(offset)
         ).all()
     )
-    return subject, int(total or 0), protocols
+    return protocols, int(total or 0)
 
 
-def get_saved_protocol(db: Session, session_code: str) -> SavedProtocol:
-    """Return a saved protocol by session_code or raise PROTOCOL_NOT_FOUND."""
+def list_subject_protocols(
+    db: Session,
+    subject: Subject,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[SavedProtocol], int]:
+    """Return paginated saved protocols and total count for the authenticated patient."""
+    return query_subject_protocols(db, subject.id, limit=limit, offset=offset)
+
+
+def get_saved_protocol(db: Session, session_code: str, subject: Subject) -> SavedProtocol:
+    """Return a saved protocol owned by subject or raise PROTOCOL_NOT_FOUND/FORBIDDEN."""
     protocol = _load_protocol(db, session_code)
     if protocol is None:
         raise AppError(
@@ -336,4 +333,6 @@ def get_saved_protocol(db: Session, session_code: str) -> SavedProtocol:
             "PROTOCOL_NOT_FOUND",
             f"Сохранённый протокол для сеанса '{session_code}' не найден.",
         )
+    if protocol.subject_id != subject.id:
+        raise AppError(403, "FORBIDDEN", "Нет доступа к чужому сеансу или протоколу.")
     return protocol
