@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getMe, logout, setUnauthorizedHandler } from '@/api/client'
+import AdminAllResultsView from '@/components/AdminAllResultsView.vue'
 import AdminPatientsView from '@/components/AdminPatientsView.vue'
 import AdminResultsView from '@/components/AdminResultsView.vue'
 import HistoryView from '@/components/HistoryView.vue'
@@ -171,6 +172,15 @@ onBeforeUnmount(() => {
             >
               Результаты пациентов
             </button>
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ 'is-active': adminTab === 'all-results' }"
+              data-testid="admin-nav-all-results"
+              @click="adminTab = 'all-results'"
+            >
+              Все результаты
+            </button>
           </nav>
 
           <button
@@ -235,6 +245,7 @@ onBeforeUnmount(() => {
           v-if="adminTab === 'patients'"
           @open-results="openAdminPatientResults"
         />
+        <AdminAllResultsView v-else-if="adminTab === 'all-results'" />
         <AdminResultsView
           v-else
           :initial-subject-code="selectedAdminSubjectCode"

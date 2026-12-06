@@ -313,3 +313,35 @@ export function getAdminProtocol(sessionCode) {
     method: 'GET',
   })
 }
+
+/**
+ * Fetches cross-patient saved protocol summary and filtered averages for psychologist review.
+ * @param {{ subjectCode?: string, dateFrom?: string, dateTo?: string, includeArchived?: boolean, limit?: number, offset?: number }} [options]
+ */
+export function getAdminProtocolsSummary({
+  subjectCode = '',
+  dateFrom = '',
+  dateTo = '',
+  includeArchived = true,
+  limit = 50,
+  offset = 0,
+} = {}) {
+  const query = new URLSearchParams({
+    include_archived: String(includeArchived),
+    limit: String(limit),
+    offset: String(offset),
+  })
+  if (subjectCode && subjectCode.trim()) {
+    query.set('subject_code', subjectCode.trim())
+  }
+  if (dateFrom) {
+    query.set('date_from', dateFrom)
+  }
+  if (dateTo) {
+    query.set('date_to', dateTo)
+  }
+  return request(`/api/admin/protocols/summary?${query.toString()}`, {
+    method: 'GET',
+  })
+}
+

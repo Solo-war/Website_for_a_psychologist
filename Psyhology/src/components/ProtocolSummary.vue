@@ -27,8 +27,7 @@ const props = defineProps({
       er: null,
       vr: null,
       pu: null,
-      reason:
-        'Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта.',
+      reason: 'Индексы ЭР, ВР и ПУ доступны только после завершения всех 5 таблиц.',
     }),
   },
 })
@@ -39,11 +38,20 @@ const sortedMeasurements = computed(() =>
   [...props.measurements].sort((a, b) => a.table_number - b.table_number),
 )
 
+const indicesAvailable = computed(() => Boolean(props.indices?.available))
+
 const indicesReason = computed(
   () =>
     props.indices?.reason ||
-    'Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта.',
+    'Индексы ЭР, ВР и ПУ доступны только после завершения всех 5 таблиц.',
 )
+
+function formatIndexValue(value, suffix = '') {
+  if (!indicesAvailable.value || value === null || value === undefined || Number.isNaN(Number(value))) {
+    return 'Недоступно'
+  }
+  return `${Number(value).toFixed(2)}${suffix}`
+}
 </script>
 
 <template>
@@ -113,12 +121,12 @@ const indicesReason = computed(
     <section class="summary-section indices-card" data-testid="indices-block" aria-labelledby="indices-heading">
       <div class="indices-header">
         <h3 id="indices-heading" class="section-title">Психофизиологические индексы (ЭР, ВР, ПУ)</h3>
-        <span class="badge badge-neutral">
-          {{ indices?.available ? 'Доступны' : 'Недоступны' }}
+        <span class="badge" :class="indicesAvailable ? 'badge-available' : 'badge-neutral'">
+          {{ indicesAvailable ? 'Доступны' : 'Недоступны' }}
         </span>
       </div>
 
-      <p class="indices-reason" data-testid="indices-reason">
+      <p v-if="!indicesAvailable" class="indices-reason" data-testid="indices-reason">
         {{ indicesReason }}
       </p>
 
@@ -126,17 +134,26 @@ const indicesReason = computed(
         <div class="index-tile">
           <span class="index-code">ЭР</span>
           <span class="index-name">Эффективность работы</span>
-          <span class="index-value">{{ indices?.available && indices?.er !== null ? indices.er : 'Недоступно' }}</span>
+          <span class="index-value tabular-nums" :class="{ 'is-available': indicesAvailable }">
+            {{ formatIndexValue(indices?.er, ' с') }}
+          </span>
+          <span v-if="indicesAvailable" class="index-hint">Среднее время таблицы</span>
         </div>
         <div class="index-tile">
           <span class="index-code">ВР</span>
           <span class="index-name">Врабатываемость</span>
-          <span class="index-value">{{ indices?.available && indices?.vr !== null ? indices.vr : 'Недоступно' }}</span>
+          <span class="index-value tabular-nums" :class="{ 'is-available': indicesAvailable }">
+            {{ formatIndexValue(indices?.vr) }}
+          </span>
+          <span v-if="indicesAvailable" class="index-hint">Норма &lt; 1,00</span>
         </div>
         <div class="index-tile">
           <span class="index-code">ПУ</span>
           <span class="index-name">Психическая устойчивость</span>
-          <span class="index-value">{{ indices?.available && indices?.pu !== null ? indices.pu : 'Недоступно' }}</span>
+          <span class="index-value tabular-nums" :class="{ 'is-available': indicesAvailable }">
+            {{ formatIndexValue(indices?.pu) }}
+          </span>
+          <span v-if="indicesAvailable" class="index-hint">Норма &lt; 1,00</span>
         </div>
       </div>
     </section>
@@ -301,5 +318,21 @@ const indicesReason = computed(
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+.index-value.is-available {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.index-hint {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.badge-available {
+  background-color: rgba(22, 101, 52, 0.12);
+  color: #166534;
 }
 </style>

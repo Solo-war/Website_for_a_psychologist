@@ -20,6 +20,7 @@ vi.mock('@/api/client', async (importOriginal) => {
     setAdminPatientArchived: vi.fn(),
     getAdminPatientProtocols: vi.fn(),
     getAdminProtocol: vi.fn(),
+    getAdminProtocolsSummary: vi.fn(),
   }
 })
 
@@ -74,11 +75,11 @@ const SAMPLE_PROTOCOL = {
   total_duration_ms: 60000,
   total_errors: 1,
   indices: {
-    available: false,
-    er: null,
-    vr: null,
-    pu: null,
-    reason: 'Индексы ЭР, ВР и ПУ недоступны: формулы расчёта не подтверждены в материалах проекта.',
+    available: true,
+    er: 12.0,
+    vr: 1.0,
+    pu: 1.04,
+    reason: null,
   },
   tested_at: '2026-12-06T10:05:00Z',
   saved_at: '2026-12-06T10:06:00Z',
@@ -129,6 +130,25 @@ describe('Admin UI views', () => {
       ],
     })
     apiClient.getAdminProtocol.mockResolvedValue(SAMPLE_PROTOCOL)
+    apiClient.getAdminProtocolsSummary.mockResolvedValue({
+      total: 0,
+      limit: 50,
+      offset: 0,
+      averages: {
+        protocols_count: 0,
+        avg_t1_ms: null,
+        avg_t2_ms: null,
+        avg_t3_ms: null,
+        avg_t4_ms: null,
+        avg_t5_ms: null,
+        avg_total_duration_ms: null,
+        avg_total_errors: null,
+        avg_er: null,
+        avg_vr: null,
+        avg_pu: null,
+      },
+      items: [],
+    })
   })
 
   it('creates a patient with generated password and shows copyable credentials card', async () => {
@@ -186,20 +206,25 @@ describe('Admin UI views', () => {
     wrapper.unmount()
   })
 
-  it('renders admin navigation in App without patient tabs', async () => {
+  it('renders admin navigation in App including all-results tab without patient tabs', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
     expect(wrapper.find('[data-testid="admin-nav-patients"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="admin-nav-results"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="admin-nav-all-results"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="nav-test"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="nav-history"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="admin-patients-view"]').exists()).toBe(true)
 
+    await wrapper.get('[data-testid="admin-nav-all-results"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="admin-all-results-view"]').exists()).toBe(true)
+
     wrapper.unmount()
   })
 
-  it('loads patient protocols and opens detailed ProtocolSummary in AdminResultsView', async () => {
+  it('loads patient protocols and opens detailed ProtocolSummary with ER/VR/PU in AdminResultsView', async () => {
     const wrapper = mount(AdminResultsView, {
       props: { initialSubjectCode: 'SUBJ-ivanov1' },
     })
@@ -215,6 +240,13 @@ describe('Admin UI views', () => {
     const detail = wrapper.get('[data-testid="admin-protocol-detail"]')
     expect(detail.text()).toContain('SCH-abc123')
     expect(detail.find('[data-testid="measurements-table"]').exists()).toBe(true)
+
+    const indicesBlock = detail.get('[data-testid="indices-block"]')
+    expect(indicesBlock.text()).toContain('Доступны')
+    expect(indicesBlock.text()).toContain('12.00 с')
+    expect(indicesBlock.text()).toContain('1.00')
+    expect(indicesBlock.text()).toContain('1.04')
+    expect(detail.find('[data-testid="indices-reason"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="admin-back-to-list-btn"]').trigger('click')
     expect(wrapper.find('[data-testid="admin-protocol-detail"]').exists()).toBe(false)

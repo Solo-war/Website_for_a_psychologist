@@ -1,0 +1,249 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import AdminAllResultsView from '@/components/AdminAllResultsView.vue'
+import ProtocolSummary from '@/components/ProtocolSummary.vue'
+import * as apiClient from '@/api/client'
+
+vi.mock('@/api/client', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    listAdminPatients: vi.fn(),
+    getAdminProtocolsSummary: vi.fn(),
+    getAdminProtocol: vi.fn(),
+  }
+})
+
+const PATIENTS = [
+  {
+    id: 2,
+    subject_code: 'SUBJ-ivanov',
+    display_name: 'Иванов И.И.',
+    username: 'ivanov',
+    is_archived: false,
+    created_at: '2026-12-01T10:00:00Z',
+    saved_protocols_count: 1,
+  },
+  {
+    id: 3,
+    subject_code: 'SUBJ-petrov',
+    display_name: 'Петров П.П.',
+    username: 'petrov',
+    is_archived: true,
+    created_at: '2026-12-02T10:00:00Z',
+    saved_protocols_count: 1,
+  },
+]
+
+const SUMMARY_ALL = {
+  total: 2,
+  limit: 50,
+  offset: 0,
+  averages: {
+    protocols_count: 2,
+    avg_t1_ms: 20000,
+    avg_t2_ms: 21000,
+    avg_t3_ms: 22000,
+    avg_t4_ms: 19000,
+    avg_t5_ms: 18000,
+    avg_total_duration_ms: 100000,
+    avg_total_errors: 1.5,
+    avg_er: 20.0,
+    avg_vr: 1.0,
+    avg_pu: 0.95,
+  },
+  items: [
+    {
+      protocol_code: 'PRT-2',
+      session_code: 'SCH-2',
+      subject_code: 'SUBJ-petrov',
+      display_name: 'Петров П.П.',
+      username: 'petrov',
+      is_archived: true,
+      t1_ms: 16000,
+      t2_ms: 17000,
+      t3_ms: 18000,
+      t4_ms: 15000,
+      t5_ms: 14000,
+      total_duration_ms: 80000,
+      total_errors: 1,
+      er: 16.0,
+      vr: 1.0,
+      pu: 0.94,
+      tested_at: '2026-12-06T11:00:00Z',
+      saved_at: '2026-12-06T11:01:00Z',
+    },
+    {
+      protocol_code: 'PRT-1',
+      session_code: 'SCH-1',
+      subject_code: 'SUBJ-ivanov',
+      display_name: 'Иванов И.И.',
+      username: 'ivanov',
+      is_archived: false,
+      t1_ms: 24000,
+      t2_ms: 25000,
+      t3_ms: 26000,
+      t4_ms: 23000,
+      t5_ms: 22000,
+      total_duration_ms: 120000,
+      total_errors: 2,
+      er: 24.0,
+      vr: 1.0,
+      pu: 0.96,
+      tested_at: '2026-12-05T11:00:00Z',
+      saved_at: '2026-12-05T11:01:00Z',
+    },
+  ],
+}
+
+const DETAIL_PROTOCOL = {
+  protocol_code: 'PRT-1',
+  session_code: 'SCH-1',
+  subject: {
+    id: 2,
+    subject_code: 'SUBJ-ivanov',
+    display_name: 'Иванов И.И.',
+    is_demo: false,
+    is_archived: false,
+  },
+  status: 'completed',
+  status_label: 'Завершён',
+  conditions: { table_count: 5, grid_size: 5, show_timer: true },
+  measurements: [
+    { table_number: 1, duration_ms: 24000, errors_count: 0 },
+    { table_number: 2, duration_ms: 25000, errors_count: 1 },
+    { table_number: 3, duration_ms: 26000, errors_count: 0 },
+    { table_number: 4, duration_ms: 23000, errors_count: 1 },
+    { table_number: 5, duration_ms: 22000, errors_count: 0 },
+  ],
+  total_duration_ms: 120000,
+  total_errors: 2,
+  indices: { available: true, er: 24.0, vr: 1.0, pu: 0.96, reason: null },
+  tested_at: '2026-12-05T11:00:00Z',
+  saved_at: '2026-12-05T11:01:00Z',
+}
+
+describe('AdminAllResultsView and ProtocolSummary indices', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    apiClient.listAdminPatients.mockResolvedValue({ total: 2, items: PATIENTS })
+    apiClient.getAdminProtocolsSummary.mockResolvedValue(SUMMARY_ALL)
+    apiClient.getAdminProtocol.mockResolvedValue(DETAIL_PROTOCOL)
+  })
+
+  it('loads all-results summary and displays averages across all patients', async () => {
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenCalledWith({
+      subjectCode: '',
+      dateFrom: '',
+      dateTo: '',
+      includeArchived: true,
+      limit: 50,
+      offset: 0,
+    })
+
+    const avgBlock = wrapper.get('[data-testid="admin-summary-averages"]')
+    expect(avgBlock.get('[data-testid="avg-protocols-count"]').text()).toContain('2')
+    expect(avgBlock.get('[data-testid="avg-t1"]').text()).toBe('20.00 с')
+    expect(avgBlock.get('[data-testid="avg-t5"]').text()).toBe('18.00 с')
+    expect(avgBlock.get('[data-testid="avg-total-duration"]').text()).toBe('100.00 с')
+    expect(avgBlock.get('[data-testid="avg-total-errors"]').text()).toBe('1.50')
+    expect(avgBlock.get('[data-testid="avg-er"]').text()).toBe('20.00 с')
+    expect(avgBlock.get('[data-testid="avg-vr"]').text()).toBe('1.00')
+    expect(avgBlock.get('[data-testid="avg-pu"]').text()).toBe('0.95')
+
+    const table = wrapper.get('[data-testid="admin-summary-table"]')
+    expect(table.text()).toContain('Иванов И.И.')
+    expect(table.text()).toContain('Петров П.П.')
+    expect(table.text()).toContain('24.00 с')
+
+    wrapper.unmount()
+  })
+
+  it('filters by patient/dates, validates reversed dates without fetching, and resets filters', async () => {
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="summary-patient-filter"]').setValue('SUBJ-ivanov')
+    await flushPromises()
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith({
+      subjectCode: 'SUBJ-ivanov',
+      dateFrom: '',
+      dateTo: '',
+      includeArchived: true,
+      limit: 50,
+      offset: 0,
+    })
+
+    const callsBeforeInvalidDate = apiClient.getAdminProtocolsSummary.mock.calls.length
+    await wrapper.get('[data-testid="summary-date-from"]').setValue('2026-12-06')
+    await wrapper.get('[data-testid="summary-date-to"]').setValue('2026-12-01')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="summary-date-error"]').exists()).toBe(true)
+    // dateFrom change (with empty dateTo) triggers one request, dateTo making dateFrom > dateTo does NOT add a bad request
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenCalledTimes(callsBeforeInvalidDate + 1)
+
+    await wrapper.get('[data-testid="summary-reset-filters-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="summary-date-error"]').exists()).toBe(false)
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith({
+      subjectCode: '',
+      dateFrom: '',
+      dateTo: '',
+      includeArchived: true,
+      limit: 50,
+      offset: 0,
+    })
+
+    wrapper.unmount()
+  })
+
+  it('opens detailed protocol view from summary table and returns back to list', async () => {
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+
+    const openButtons = wrapper.findAll('[data-testid="summary-open-protocol-btn"]')
+    expect(openButtons).toHaveLength(2)
+    await openButtons[1].trigger('click')
+    await flushPromises()
+
+    expect(apiClient.getAdminProtocol).toHaveBeenCalledWith('SCH-1')
+    const detail = wrapper.get('[data-testid="admin-all-protocol-detail"]')
+    expect(detail.text()).toContain('PRT-1')
+    expect(detail.get('[data-testid="indices-block"]').text()).toContain('24.00 с')
+
+    await wrapper.get('[data-testid="summary-back-to-list-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="admin-all-protocol-detail"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('renders unavailable indices reason cleanly when indices.available is false', () => {
+    const wrapper = mount(ProtocolSummary, {
+      props: {
+        conditions: { table_count: 5, grid_size: 5 },
+        measurements: [{ table_number: 1, duration_ms: 10000, errors_count: 0 }],
+        totalDurationMs: 10000,
+        totalErrors: 0,
+        indices: {
+          available: false,
+          er: null,
+          vr: null,
+          pu: null,
+          reason: 'Индексы ЭР, ВР и ПУ доступны только после завершения всех 5 таблиц.',
+        },
+      },
+    })
+
+    expect(wrapper.get('[data-testid="indices-block"]').text()).toContain('Недоступны')
+    expect(wrapper.get('[data-testid="indices-block"]').text()).toContain('Недоступно')
+    expect(wrapper.get('[data-testid="indices-reason"]').text()).toContain(
+      'после завершения всех 5 таблиц',
+    )
+
+    wrapper.unmount()
+  })
+})

@@ -1,0 +1,636 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import {
+  getAdminProtocol,
+  getAdminProtocolsSummary,
+  listAdminPatients,
+} from '@/api/client'
+import ProtocolSummary from '@/components/ProtocolSummary.vue'
+import { formatDateTime, formatSeconds } from '@/utils/format'
+
+const PAGE_LIMIT = 50
+
+const patients = ref([])
+const subjectCode = ref('')
+const dateFrom = ref('')
+const dateTo = ref('')
+const includeArchived = ref(true)
+const offset = ref(0)
+
+const isLoading = ref(false)
+const loadError = ref('')
+const dateRangeError = ref('')
+const summary = ref(null)
+
+const selectedProtocol = ref(null)
+const isLoadingDetail = ref(false)
+const detailError = ref('')
+const loadingSessionCode = ref('')
+
+const averages = computed(() => summary.value?.averages || null)
+const items = computed(() => summary.value?.items || [])
+const total = computed(() => summary.value?.total ?? 0)
+
+const averageCards = computed(() => {
+  const avg = averages.value
+  const hasRows = Boolean(avg && avg.protocols_count > 0)
+  return [
+    { key: 't1', testid: 'avg-t1', label: 'T₁ среднее', value: hasRows ? formatAvgMs(avg.avg_t1_ms) : '—' },
+    { key: 't2', testid: 'avg-t2', label: 'T₂ среднее', value: hasRows ? formatAvgMs(avg.avg_t2_ms) : '—' },
+    { key: 't3', testid: 'avg-t3', label: 'T₃ среднее', value: hasRows ? formatAvgMs(avg.avg_t3_ms) : '—' },
+    { key: 't4', testid: 'avg-t4', label: 'T₄ среднее', value: hasRows ? formatAvgMs(avg.avg_t4_ms) : '—' },
+    { key: 't5', testid: 'avg-t5', label: 'T₅ среднее', value: hasRows ? formatAvgMs(avg.avg_t5_ms) : '—' },
+    {
+      key: 'total',
+      testid: 'avg-total-duration',
+      label: 'Итого среднее',
+      value: hasRows ? formatAvgMs(avg.avg_total_duration_ms) : '—',
+    },
+    {
+      key: 'errors',
+      testid: 'avg-total-errors',
+      label: 'Ошибки среднее',
+      value: hasRows ? formatFloat(avg.avg_total_errors) : '—',
+    },
+    {
+      key: 'er',
+      testid: 'avg-er',
+      label: 'ЭР среднее',
+      value: hasRows ? formatFloat(avg.avg_er, ' с') : '—',
+    },
+    { key: 'vr', testid: 'avg-vr', label: 'ВР среднее', value: hasRows ? formatFloat(avg.avg_vr) : '—' },
+    { key: 'pu', testid: 'avg-pu', label: 'ПУ среднее', value: hasRows ? formatFloat(avg.avg_pu) : '—' },
+  ]
+})
+
+function formatAvgMs(value) {
+  if (typeof value !== 'number' || Number.isNaN(value)) return '—'
+  return formatSeconds(Math.round(value))
+}
+
+function formatFloat(value, suffix = '') {
+  if (typeof value !== 'number' || Number.isNaN(value)) return '—'
+  return `${value.toFixed(2)}${suffix}`
+}
+
+async function loadPatientsForFilter() {
+  try {
+    const res = await listAdminPatients({ includeArchived: true })
+    patients.value = Array.isArray(res?.items) ? res.items : []
+  } catch {
+    // Non-blocking: summary list still works even if dropdown failed to populate.
+  }
+}
+
+async function loadSummary(resetOffset = false) {
+  if (dateFrom.value && dateTo.value && dateFrom.value > dateTo.value) {
+    dateRangeError.value = 'Дата начала периода не может быть позже даты окончания.'
+    return
+  }
+
+  dateRangeError.value = ''
+  if (resetOffset) {
+    offset.value = 0
+  }
+
+  isLoading.value = true
+  loadError.value = ''
+
+  try {
+    summary.value = await getAdminProtocolsSummary({
+      subjectCode: subjectCode.value,
+      dateFrom: dateFrom.value,
+      dateTo: dateTo.value,
+      includeArchived: includeArchived.value,
+      limit: PAGE_LIMIT,
+      offset: offset.value,
+    })
+  } catch (err) {
+    loadError.value = err?.message || 'Не удалось загрузить сводку результатов.'
+  } finally {
+    isLoading.value = false
+  }
+}
+
+function handleFilterChange() {
+  loadSummary(true)
+}
+
+function resetFilters() {
+  subjectCode.value = ''
+  dateFrom.value = ''
+  dateTo.value = ''
+  includeArchived.value = true
+  dateRangeError.value = ''
+  loadSummary(true)
+}
+
+function prevPage() {
+  if (offset.value <= 0) return
+  offset.value = Math.max(0, offset.value - PAGE_LIMIT)
+  loadSummary(false)
+}
+
+function nextPage() {
+  if (offset.value + PAGE_LIMIT >= total.value) return
+  offset.value += PAGE_LIMIT
+  loadSummary(false)
+}
+
+async function openProtocol(sessionCode) {
+  if (isLoadingDetail.value) return
+  isLoadingDetail.value = true
+  loadingSessionCode.value = sessionCode
+  detailError.value = ''
+
+  try {
+    selectedProtocol.value = await getAdminProtocol(sessionCode)
+  } catch (err) {
+    detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+  } finally {
+    isLoadingDetail.value = false
+    loadingSessionCode.value = ''
+  }
+}
+
+onMounted(() => {
+  loadPatientsForFilter()
+  loadSummary(true)
+})
+</script>
+
+<template>
+  <div class="all-results-stack" data-testid="admin-all-results-view">
+    <section
+      v-if="selectedProtocol"
+      class="card detail-card"
+      data-testid="admin-all-protocol-detail"
+    >
+      <div class="detail-header">
+        <div class="detail-badges">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-testid="summary-back-to-list-btn"
+            @click="selectedProtocol = null"
+          >
+            ← Назад ко всем результатам
+          </button>
+          <span class="badge badge-completed">
+            {{ selectedProtocol.status_label || 'Завершён' }}
+          </span>
+        </div>
+
+        <h2 class="panel-title">Протокол пациента</h2>
+
+        <div class="detail-meta-row">
+          <span class="mono code-chip">{{ selectedProtocol.session_code }}</span>
+          <span class="mono code-chip">{{ selectedProtocol.protocol_code }}</span>
+          <span class="meta-text">
+            Пациент: <strong>{{ selectedProtocol.subject?.display_name || 'Пациент' }}</strong>
+          </span>
+        </div>
+
+        <p class="detail-timestamps tabular-nums">
+          Тест завершён: {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
+          {{ formatDateTime(selectedProtocol.saved_at) }}
+        </p>
+      </div>
+
+      <ProtocolSummary
+        :conditions="selectedProtocol.conditions"
+        :measurements="selectedProtocol.measurements"
+        :total-duration-ms="selectedProtocol.total_duration_ms"
+        :total-errors="selectedProtocol.total_errors"
+        :indices="selectedProtocol.indices"
+      />
+    </section>
+
+    <template v-else>
+      <section class="card panel-card">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Все результаты и усреднение</h2>
+            <p class="panel-subtitle">
+              Сводка всех сохранённых протоколов с расчётом средних значений по выбранной выборке.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="isLoading"
+            @click="loadSummary(false)"
+          >
+            Обновить
+          </button>
+        </div>
+
+        <div class="filters-grid">
+          <div class="filter-field">
+            <label class="field-label" for="summary-patient-select">Пациент</label>
+            <select
+              id="summary-patient-select"
+              v-model="subjectCode"
+              class="filter-input"
+              data-testid="summary-patient-filter"
+              @change="handleFilterChange"
+            >
+              <option value="">Все пациенты</option>
+              <option v-for="p in patients" :key="p.subject_code" :value="p.subject_code">
+                {{ p.display_name }} ({{ p.username || p.subject_code }}){{ p.is_archived ? ' [Архив]' : '' }}
+              </option>
+            </select>
+          </div>
+
+          <div class="filter-field">
+            <label class="field-label" for="summary-date-from">Дата с</label>
+            <input
+              id="summary-date-from"
+              v-model="dateFrom"
+              type="date"
+              class="filter-input"
+              data-testid="summary-date-from"
+              @change="handleFilterChange"
+            />
+          </div>
+
+          <div class="filter-field">
+            <label class="field-label" for="summary-date-to">Дата по</label>
+            <input
+              id="summary-date-to"
+              v-model="dateTo"
+              type="date"
+              class="filter-input"
+              data-testid="summary-date-to"
+              @change="handleFilterChange"
+            />
+          </div>
+
+          <div class="filter-actions">
+            <label class="checkbox-label">
+              <input
+                v-model="includeArchived"
+                type="checkbox"
+                data-testid="summary-include-archived"
+                @change="handleFilterChange"
+              />
+              <span>Показывать архивных</span>
+            </label>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              data-testid="summary-reset-filters-btn"
+              @click="resetFilters"
+            >
+              Сбросить фильтры
+            </button>
+          </div>
+        </div>
+
+        <div v-if="dateRangeError" class="alert alert-warning" role="alert" data-testid="summary-date-error">
+          <span>{{ dateRangeError }}</span>
+        </div>
+
+        <div v-if="detailError" class="alert alert-error" role="alert">
+          <span>{{ detailError }}</span>
+        </div>
+      </section>
+
+      <section class="card panel-card" data-testid="admin-summary-averages">
+        <div class="averages-header">
+          <h3 class="section-heading">Средние показатели по выборке</h3>
+          <span class="badge badge-neutral tabular-nums" data-testid="avg-protocols-count">
+            Протоколов: {{ averages?.protocols_count ?? 0 }}
+          </span>
+        </div>
+
+        <div class="averages-grid">
+          <div v-for="card in averageCards" :key="card.key" class="avg-tile">
+            <span class="avg-label">{{ card.label }}</span>
+            <span class="avg-value tabular-nums" :data-testid="card.testid">{{ card.value }}</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card panel-card">
+        <div v-if="isLoading" class="state-box">Загрузка сводки результатов…</div>
+
+        <div v-else-if="loadError" class="alert alert-error" role="alert">
+          <span>{{ loadError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadSummary(false)">
+            Повторить
+          </button>
+        </div>
+
+        <div v-else-if="items.length === 0" class="state-box" data-testid="admin-summary-empty">
+          По заданным фильтрам сохранённых протоколов не найдено.
+        </div>
+
+        <template v-else>
+          <div class="table-scroll">
+            <table class="summary-table" data-testid="admin-summary-table">
+              <thead>
+                <tr>
+                  <th>Дата</th>
+                  <th>Пациент</th>
+                  <th>T₁</th>
+                  <th>T₂</th>
+                  <th>T₃</th>
+                  <th>T₄</th>
+                  <th>T₅</th>
+                  <th>Итого</th>
+                  <th>Ошибки</th>
+                  <th>ЭР</th>
+                  <th>ВР</th>
+                  <th>ПУ</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in items" :key="row.protocol_code">
+                  <td class="tabular-nums date-cell">{{ formatDateTime(row.tested_at) }}</td>
+                  <td>
+                    <div class="patient-cell">
+                      <strong>{{ row.display_name }}</strong>
+                      <span class="patient-sub mono">
+                        {{ row.username || row.subject_code }}
+                        <span v-if="row.is_archived" class="archived-tag">[Архив]</span>
+                      </span>
+                    </div>
+                  </td>
+                  <td class="tabular-nums">{{ formatSeconds(row.t1_ms) }}</td>
+                  <td class="tabular-nums">{{ formatSeconds(row.t2_ms) }}</td>
+                  <td class="tabular-nums">{{ formatSeconds(row.t3_ms) }}</td>
+                  <td class="tabular-nums">{{ formatSeconds(row.t4_ms) }}</td>
+                  <td class="tabular-nums">{{ formatSeconds(row.t5_ms) }}</td>
+                  <td class="tabular-nums"><strong>{{ formatSeconds(row.total_duration_ms) }}</strong></td>
+                  <td class="tabular-nums">{{ row.total_errors }}</td>
+                  <td class="tabular-nums">{{ formatFloat(row.er, ' с') }}</td>
+                  <td class="tabular-nums">{{ formatFloat(row.vr) }}</td>
+                  <td class="tabular-nums">{{ formatFloat(row.pu) }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      data-testid="summary-open-protocol-btn"
+                      :disabled="isLoadingDetail"
+                      @click="openProtocol(row.session_code)"
+                    >
+                      {{ isLoadingDetail && loadingSessionCode === row.session_code ? '…' : 'Протокол' }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-if="total > PAGE_LIMIT" class="pagination-row">
+            <span class="pagination-info tabular-nums">
+              Показано {{ offset + 1 }}–{{ Math.min(offset + items.length, total) }} из {{ total }}
+            </span>
+            <div class="pagination-buttons">
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                :disabled="offset === 0 || isLoading"
+                @click="prevPage"
+              >
+                Назад
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                :disabled="offset + PAGE_LIMIT >= total || isLoading"
+                @click="nextPage"
+              >
+                Вперёд
+              </button>
+            </div>
+          </div>
+        </template>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.all-results-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.panel-card,
+.detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.panel-header,
+.averages-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 1.3rem;
+}
+
+.panel-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+.section-heading {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+.filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.85rem;
+  align-items: end;
+}
+
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.field-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.filter-input {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  min-height: 2.35rem;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.averages-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.65rem;
+}
+
+.avg-tile {
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.avg-label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.avg-value {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.summary-table th,
+.summary-table td {
+  padding: 0.65rem 0.7rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.summary-table thead th {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+
+.summary-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.date-cell {
+  color: var(--text-secondary);
+}
+
+.patient-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.patient-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.archived-tag {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.state-box {
+  padding: 1.5rem;
+  text-align: center;
+  color: var(--text-secondary);
+  background-color: var(--bg-page);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+.pagination-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.pagination-info {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.pagination-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.detail-badges,
+.detail-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.code-chip {
+  font-size: 0.82rem;
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.16rem 0.45rem;
+}
+
+.detail-timestamps {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+}
+</style>
