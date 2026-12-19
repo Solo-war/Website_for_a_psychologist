@@ -12,7 +12,26 @@ import matplotlib.pyplot as plt
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdf_canvas
+
+# Регистрируем шрифты с поддержкой кириллицы (DejaVu, ставится через fonts-dejavu-core в Dockerfile)
+_DEJAVU_DIR = "/usr/share/fonts/truetype/dejavu"
+try:
+    pdfmetrics.registerFont(TTFont("DejaVu", f"{_DEJAVU_DIR}/DejaVuSans.ttf"))
+    pdfmetrics.registerFont(TTFont("DejaVu-Bold", f"{_DEJAVU_DIR}/DejaVuSans-Bold.ttf"))
+except Exception:
+    # Fallback к встроенным шрифтам (кириллица не отобразится, но PDF соберётся)
+    pass
+
+_FONT = "DejaVu"
+_FONT_BOLD = "DejaVu-Bold"
+try:
+    pdfmetrics.getFont(_FONT)
+except Exception:
+    _FONT = "Helvetica"
+    _FONT_BOLD = "Helvetica-Bold"
 
 from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
@@ -443,13 +462,13 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
 
     def line(text: str, dy: float = 7 * mm, size: float = 9, bold: bool = False) -> None:
         nonlocal y
-        c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+        c.setFont(_FONT_BOLD if bold else _FONT, size)
         c.drawString(margin, y, text)
         y -= dy
 
     def section(title: str) -> None:
         nonlocal y
-        c.setFont("Helvetica-Bold", 11)
+        c.setFont(_FONT_BOLD, 11)
         c.drawString(margin, y, title)
         y -= 6 * mm
         c.setStrokeColorRGB(0.8, 0.8, 0.8)
@@ -457,7 +476,7 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
         y -= 5 * mm
 
     # Header
-    c.setFont("Helvetica-Bold", 16)
+    c.setFont(_FONT_BOLD, 16)
     c.drawString(margin, y, "Отчёт по тестированию «Таблицы Шульте»")
     y -= 10 * mm
 
@@ -487,7 +506,7 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
     # Measurements table
     section("Измерения по таблицам")
     measurements = protocol.measurements or []
-    c.setFont("Helvetica-Bold", 9)
+    c.setFont(_FONT_BOLD, 9)
     c.drawString(margin, y, "Таблица")
     c.drawString(margin + 30 * mm, y, "Время (мс)")
     c.drawString(margin + 70 * mm, y, "Ошибки")
@@ -495,7 +514,7 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
     c.setStrokeColorRGB(0.8, 0.8, 0.8)
     c.line(margin, y, width - margin, y)
     y -= 4 * mm
-    c.setFont("Helvetica", 9)
+    c.setFont(_FONT, 9)
     for m in sorted(measurements, key=lambda x: x.get("table_number", 0)):
         c.drawString(margin, y, str(m.get("table_number", "—")))
         c.drawString(margin + 30 * mm, y, str(m.get("duration_ms", "—")))
