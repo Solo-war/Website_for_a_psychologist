@@ -5,7 +5,8 @@ from datetime import date
 
 from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from urllib.parse import quote
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -65,6 +66,7 @@ from app.services import (
     compute_measurements_summary,
     create_test_session,
     ensure_utc,
+    generate_protocol_report,
     get_saved_protocol,
     get_test_session,
     list_subject_protocols,
@@ -329,6 +331,27 @@ def get_protocol(
     assert current_user.subject is not None
     protocol = get_saved_protocol(db, session_code, current_user.subject)
     return _build_protocol_response(protocol)
+
+
+@api_router.get("/protocols/{session_code}/report")
+def patient_protocol_report(
+    session_code: str,
+    current_user: User = Depends(require_patient),
+    db: Session = Depends(get_db),
+):
+    assert current_user.subject is not None
+    protocol = get_saved_protocol(db, session_code, current_user.subject)
+    pdf_bytes = generate_protocol_report(db, session_code, current_user.subject)
+    filename_utf8 = f"отчёт_{protocol.protocol_code}.pdf"
+    filename_ascii = f"report_{protocol.protocol_code}.pdf"
+    encoded = quote(filename_utf8.encode("utf-8"))
+    return StreamingResponse(
+        iter([pdf_bytes]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename_ascii}"; filename*=UTF-8\'\'{encoded}'
+        },
+    )
 
 
 @api_router.get("/admin/patients", response_model=AdminPatientListResponse)
