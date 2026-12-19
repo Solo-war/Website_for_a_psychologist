@@ -508,7 +508,7 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
     measurements = protocol.measurements or []
     c.setFont(_FONT_BOLD, 9)
     c.drawString(margin, y, "Таблица")
-    c.drawString(margin + 30 * mm, y, "Время (мс)")
+    c.drawString(margin + 30 * mm, y, "Время (с)")
     c.drawString(margin + 70 * mm, y, "Ошибки")
     y -= 5 * mm
     c.setStrokeColorRGB(0.8, 0.8, 0.8)
@@ -516,11 +516,14 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
     y -= 4 * mm
     c.setFont(_FONT, 9)
     for m in sorted(measurements, key=lambda x: x.get("table_number", 0)):
+        duration_ms = m.get("duration_ms")
+        duration_s = f"{duration_ms / 1000.0:.2f}" if duration_ms is not None else "—"
         c.drawString(margin, y, str(m.get("table_number", "—")))
-        c.drawString(margin + 30 * mm, y, str(m.get("duration_ms", "—")))
+        c.drawString(margin + 30 * mm, y, duration_s)
         c.drawString(margin + 70 * mm, y, str(m.get("errors_count", "—")))
         y -= 5 * mm
-    line(f"Итого время: {protocol.total_duration_ms} мс", dy=5 * mm)
+    total_s = f"{protocol.total_duration_ms / 1000.0:.2f}"
+    line(f"Итого время: {total_s} с", dy=5 * mm)
     line(f"Итого ошибок: {protocol.total_errors}", dy=5 * mm)
     y -= 3 * mm
 
