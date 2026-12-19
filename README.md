@@ -42,6 +42,8 @@ docker compose down
 docker compose up -d
 ```
 
+При переходе со старого имени тома `<project>_postgres_data` на `schulte_postgres_data` существующая база остаётся в исходном томе. Проверьте оба тома и сохраните резервную копию перед переносом исторических записей.
+
 Полный сброс базы данных (удаление тома `schulte_postgres_data`):
 
 ```bash

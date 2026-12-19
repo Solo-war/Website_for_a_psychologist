@@ -435,14 +435,15 @@ onMounted(() => {
             </table>
           </div>
 
-          <ProtocolPagination
-            :offset="offset"
-            :limit="PAGE_LIMIT"
-            :total="total"
-            :disabled="isLoadingDetail"
-            @change="changePage"
-          />
         </template>
+        <ProtocolPagination
+          v-if="summary && !isLoading && !loadError"
+          :offset="offset"
+          :limit="PAGE_LIMIT"
+          :total="total"
+          :disabled="isLoadingDetail"
+          @change="changePage"
+        />
       </section>
     </template>
   </div>

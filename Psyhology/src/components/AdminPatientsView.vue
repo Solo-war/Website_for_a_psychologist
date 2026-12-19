@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   createAdminPatient,
   listAdminPatients,
@@ -9,6 +9,9 @@ import {
 } from '@/api/client'
 import { formatDateTime } from '@/utils/format'
 
+const props = defineProps({
+  active: { type: Boolean, default: true },
+})
 const emit = defineEmits(['open-results'])
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
@@ -55,6 +58,9 @@ const resetError = ref('')
 
 const archivingCode = ref('')
 const actionError = ref('')
+const isMutating = computed(() =>
+  isCreating.value || isUpdating.value || isResetting.value || Boolean(archivingCode.value),
+)
 
 async function loadPatients() {
   const requestId = ++listRequestId
@@ -77,6 +83,7 @@ async function loadPatients() {
 }
 
 function toggleCreateForm() {
+  if (isMutating.value) return
   showCreateForm.value = !showCreateForm.value
   createError.value = ''
 }
@@ -106,7 +113,7 @@ async function copyCredentials() {
 }
 
 async function handleCreatePatient() {
-  if (isCreating.value) return
+  if (isMutating.value) return
   isCreating.value = true
   createError.value = ''
   copyFeedback.value = ''
@@ -137,6 +144,7 @@ async function handleCreatePatient() {
 }
 
 function startEdit(patient) {
+  if (isMutating.value) return
   resettingCode.value = ''
   resetError.value = ''
   editingCode.value = patient.subject_code
@@ -146,12 +154,13 @@ function startEdit(patient) {
 }
 
 function cancelEdit() {
+  if (isMutating.value) return
   editingCode.value = ''
   editError.value = ''
 }
 
 async function handleUpdatePatient(patient) {
-  if (isUpdating.value) return
+  if (isMutating.value) return
   isUpdating.value = true
   editError.value = ''
 
@@ -173,6 +182,7 @@ async function handleUpdatePatient(patient) {
 }
 
 function startResetPassword(patient) {
+  if (isMutating.value) return
   editingCode.value = ''
   editError.value = ''
   resettingCode.value = patient.subject_code
@@ -181,13 +191,14 @@ function startResetPassword(patient) {
 }
 
 function cancelResetPassword() {
+  if (isMutating.value) return
   resettingCode.value = ''
   resetPasswordValue.value = ''
   resetError.value = ''
 }
 
 async function handleResetPassword(patient) {
-  if (isResetting.value) return
+  if (isMutating.value) return
   isResetting.value = true
   resetError.value = ''
   copyFeedback.value = ''
@@ -211,7 +222,7 @@ async function handleResetPassword(patient) {
 }
 
 async function handleToggleArchive(patient) {
-  if (archivingCode.value) return
+  if (isMutating.value) return
   archivingCode.value = patient.subject_code
   actionError.value = ''
 
@@ -227,6 +238,10 @@ async function handleToggleArchive(patient) {
 
 onMounted(() => {
   loadPatients()
+})
+
+watch(() => props.active, (active) => {
+  if (active) loadPatients()
 })
 </script>
 
@@ -245,6 +260,7 @@ onMounted(() => {
           type="button"
           class="btn btn-primary"
           data-testid="create-patient-toggle-btn"
+          :disabled="isMutating"
           @click="toggleCreateForm"
         >
           {{ showCreateForm ? 'Скрыть форму' : '+ Создать пациента' }}
@@ -309,6 +325,7 @@ onMounted(() => {
               class="text-input"
               placeholder="Например, Иванов И.И."
               data-testid="create-display-name"
+              :disabled="isMutating"
               required
             />
           </div>
@@ -322,6 +339,7 @@ onMounted(() => {
               class="text-input"
               placeholder="Например, ivanov"
               data-testid="create-username"
+              :disabled="isMutating"
               required
             />
           </div>
@@ -336,12 +354,14 @@ onMounted(() => {
                 class="text-input mono"
                 placeholder="Минимум 6 символов"
                 data-testid="create-password"
+                :disabled="isMutating"
                 required
               />
               <button
                 type="button"
                 class="btn btn-secondary btn-sm"
                 data-testid="generate-password-btn"
+                :disabled="isMutating"
                 @click="fillGeneratedCreatePassword"
               >
                 Сгенерировать
@@ -359,7 +379,7 @@ onMounted(() => {
             type="submit"
             class="btn btn-primary"
             data-testid="create-patient-submit-btn"
-            :disabled="isCreating"
+            :disabled="isMutating"
           >
             {{ isCreating ? 'Сохранение…' : 'Создать учётную запись' }}
           </button>
@@ -456,6 +476,7 @@ onMounted(() => {
               type="button"
               class="btn btn-secondary btn-sm"
               :data-testid="`edit-patient-btn-${patient.subject_code}`"
+              :disabled="isMutating"
               @click="startEdit(patient)"
             >
               Изменить
@@ -465,6 +486,7 @@ onMounted(() => {
               type="button"
               class="btn btn-secondary btn-sm"
               :data-testid="`reset-password-btn-${patient.subject_code}`"
+              :disabled="isMutating"
               @click="startResetPassword(patient)"
             >
               Сменить пароль
@@ -475,7 +497,7 @@ onMounted(() => {
               class="btn btn-sm"
               :class="patient.is_archived ? 'btn-secondary' : 'btn-danger-outline'"
               :data-testid="`archive-patient-btn-${patient.subject_code}`"
-              :disabled="archivingCode === patient.subject_code"
+              :disabled="isMutating"
               @click="handleToggleArchive(patient)"
             >
               {{ patient.is_archived ? 'Восстановить' : 'Архивировать' }}
@@ -497,6 +519,7 @@ onMounted(() => {
                   type="text"
                   class="text-input"
                   data-testid="edit-display-name-input"
+                  :disabled="isMutating"
                   required
                 />
               </div>
@@ -507,6 +530,7 @@ onMounted(() => {
                   type="text"
                   class="text-input"
                   data-testid="edit-username-input"
+                  :disabled="isMutating"
                   required
                 />
               </div>
@@ -515,10 +539,10 @@ onMounted(() => {
               <span>{{ editError }}</span>
             </div>
             <div class="inline-actions">
-              <button type="submit" class="btn btn-primary btn-sm" :disabled="isUpdating">
+              <button type="submit" class="btn btn-primary btn-sm" :disabled="isMutating">
                 {{ isUpdating ? 'Сохранение…' : 'Сохранить' }}
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" @click="cancelEdit">
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="isMutating" @click="cancelEdit">
                 Отмена
               </button>
             </div>
@@ -540,11 +564,13 @@ onMounted(() => {
                   class="text-input mono"
                   placeholder="Минимум 6 символов"
                   data-testid="reset-password-input"
+                  :disabled="isMutating"
                   required
                 />
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm"
+                  :disabled="isMutating"
                   @click="fillGeneratedResetPassword"
                 >
                   Сгенерировать
@@ -555,10 +581,10 @@ onMounted(() => {
               <span>{{ resetError }}</span>
             </div>
             <div class="inline-actions">
-              <button type="submit" class="btn btn-primary btn-sm" :disabled="isResetting">
+              <button type="submit" class="btn btn-primary btn-sm" :disabled="isMutating">
                 {{ isResetting ? 'Обновление…' : 'Установить пароль' }}
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" @click="cancelResetPassword">
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="isMutating" @click="cancelResetPassword">
                 Отмена
               </button>
             </div>

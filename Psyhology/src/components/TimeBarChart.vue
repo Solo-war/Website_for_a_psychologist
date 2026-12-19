@@ -40,7 +40,7 @@ const yTicks = computed(() => {
     const y = PADDING.top + plotHeight - ratio * plotHeight
     return {
       y,
-      label: `${(valueMs / 1000).toFixed(0)} с`,
+      label: `${valueMs / 1000} с`,
     }
   })
 })
@@ -59,7 +59,7 @@ const bars = computed(() => {
 
   return items.map((item, idx) => {
     const durationMs = Math.max(0, Number(item.duration_ms) || 0)
-    const barHeight = (durationMs / maxDurationMs.value) * plotHeight
+    const barHeight = durationMs > 0 ? Math.max((durationMs / maxDurationMs.value) * plotHeight, 2) : 0
     const x = offsetX + idx * slotWidth + (slotWidth - barWidth) / 2
     const y = PADDING.top + plotHeight - barHeight
 
@@ -70,7 +70,7 @@ const bars = computed(() => {
       x,
       y,
       width: barWidth,
-      height: Math.max(barHeight, 2),
+      height: barHeight,
       labelX: x + barWidth / 2,
       valueText: formatSeconds(durationMs),
     }

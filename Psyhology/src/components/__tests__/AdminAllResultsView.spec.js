@@ -348,4 +348,21 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
     expect(wrapper.get('[data-testid="summary-patient-filter"]').findAll('option')).toHaveLength(3)
     wrapper.unmount()
   })
+
+  it('recovers the first page when a concurrent archive removes the final page', async () => {
+    const first = { ...SUMMARY_ALL, total: 51 }
+    apiClient.getAdminProtocolsSummary
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, offset: 50, total: 2, items: [] })
+      .mockResolvedValueOnce(SUMMARY_ALL)
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+    await wrapper.get('[data-testid="pagination-next"]').trigger('click')
+    await flushPromises()
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50 }),
+    )
+    expect(wrapper.find('[data-testid="admin-summary-table"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 })

@@ -151,6 +151,51 @@ describe('Admin UI views', () => {
     })
   })
 
+  it('keeps issued credentials when account creation completes on another admin tab', async () => {
+    let resolveCreate
+    apiClient.createAdminPatient.mockReturnValueOnce(new Promise((resolve) => {
+      resolveCreate = resolve
+    }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('[data-testid="create-patient-toggle-btn"]').trigger('click')
+    await wrapper.get('[data-testid="create-display-name"]').setValue('Новый пациент')
+    await wrapper.get('[data-testid="create-username"]').setValue('new_patient')
+    await wrapper.get('[data-testid="create-password"]').setValue('Secret123')
+    await wrapper.get('[data-testid="create-patient-form"]').trigger('submit')
+    await wrapper.get('[data-testid="admin-nav-all-results"]').trigger('click')
+    await flushPromises()
+    resolveCreate({ ...SAMPLE_PATIENT, subject_code: 'SUBJ-new', username: 'new_patient' })
+    await flushPromises()
+    await wrapper.get('[data-testid="admin-nav-patients"]').trigger('click')
+    await flushPromises()
+    const card = wrapper.get('[data-testid="created-credentials-card"]')
+    expect(card.isVisible()).toBe(true)
+    expect(card.text()).toContain('new_patient')
+    expect(card.text()).toContain('Secret123')
+    wrapper.unmount()
+  })
+
+  it('prevents a second patient mutation from overwriting pending issued credentials', async () => {
+    let resolveReset
+    apiClient.resetAdminPatientPassword.mockReturnValueOnce(new Promise((resolve) => {
+      resolveReset = resolve
+    }))
+    const wrapper = mount(AdminPatientsView)
+    await flushPromises()
+    await wrapper.get('[data-testid="reset-password-btn-SUBJ-ivanov1"]').trigger('click')
+    await wrapper.get('[data-testid="reset-password-input"]').setValue('Secret123')
+    await wrapper.get('[data-testid="reset-password-form"]').trigger('submit')
+    expect(wrapper.get('[data-testid="edit-patient-btn-SUBJ-ivanov1"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="create-patient-toggle-btn"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="archive-patient-btn-SUBJ-ivanov1"]').element.disabled).toBe(true)
+    resolveReset({ status: 'ok' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="created-credentials-card"]').text()).toContain('Secret123')
+    expect(wrapper.get('[data-testid="edit-patient-btn-SUBJ-ivanov1"]').element.disabled).toBe(false)
+    wrapper.unmount()
+  })
+
   it('creates a patient with generated password and shows copyable credentials card', async () => {
     const wrapper = mount(AdminPatientsView)
     await flushPromises()

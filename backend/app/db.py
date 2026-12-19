@@ -5,7 +5,7 @@ import time
 from collections.abc import Generator
 from typing import Any
 
-from sqlalchemy import create_engine, delete, event, select, text
+from sqlalchemy import create_engine, delete, event, func, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -104,7 +104,7 @@ def init_db(
     retry_delay: float | None = None,
 ) -> None:
     """Wait for database readiness, create tables in SQLite tests, and sync single admin."""
-    import app.models  # noqa: F401
+    from app.models import AuthSession
 
     retries = settings.DB_INIT_MAX_RETRIES if max_retries is None else max_retries
     delay = settings.DB_INIT_RETRY_DELAY_SECONDS if retry_delay is None else retry_delay
@@ -118,6 +118,8 @@ def init_db(
                 Base.metadata.create_all(bind=engine)
             with SessionLocal() as db:
                 sync_admin_user(db)
+                db.execute(delete(AuthSession).where(AuthSession.expires_at <= func.now()))
+                db.commit()
             return
         except OperationalError as exc:
             last_error = exc

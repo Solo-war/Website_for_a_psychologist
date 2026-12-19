@@ -26,3 +26,19 @@ it('allows reaching saved history beyond the first page', async () => {
   expect(wrapper.find('[data-testid="protocol-item-SCH-new"]').exists()).toBe(true)
   wrapper.unmount()
 })
+
+it('returns to an available page if the history shrinks while browsing', async () => {
+  const item = { session_code: 'SCH-new', protocol_code: 'PRT-new', total_duration_ms: 1000 }
+  const first = { total: 51, limit: 50, offset: 0, items: [item] }
+  getProtocols
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ ...first, offset: 50, total: 1, items: [] })
+    .mockResolvedValueOnce({ ...first, total: 1 })
+  const wrapper = mount(HistoryView)
+  await flushPromises()
+  await wrapper.get('[data-testid="pagination-next"]').trigger('click')
+  await flushPromises()
+  expect(getProtocols).toHaveBeenLastCalledWith({ limit: 50, offset: 0 })
+  expect(wrapper.find('[data-testid="protocol-item-SCH-new"]').exists()).toBe(true)
+  wrapper.unmount()
+})

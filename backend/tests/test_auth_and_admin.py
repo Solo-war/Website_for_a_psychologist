@@ -332,6 +332,42 @@ def test_authenticated_api_responses_are_not_cacheable(client) -> None:
         assert "no-store" in response.headers.get("cache-control", "")
 
 
+def test_expired_sessions_are_pruned_on_startup_and_successful_login(client) -> None:
+    import app.db as db_module
+    from app.models import AuthSession, User
+
+    now = datetime.now(timezone.utc)
+    with db_module.SessionLocal() as db:
+        admin = db.scalar(select(User).where(User.role == "admin"))
+        user_id = admin.id
+        db.add_all([
+            AuthSession(
+                user_id=user_id, token_hash="e" * 64,
+                expires_at=now - timedelta(days=1),
+            ),
+            AuthSession(
+                user_id=user_id, token_hash="a" * 64,
+                expires_at=now + timedelta(days=1),
+            ),
+        ])
+        db.commit()
+
+    db_module.init_db(max_retries=1, retry_delay=0)
+    with db_module.SessionLocal() as db:
+        assert db.scalar(select(AuthSession).where(AuthSession.token_hash == "e" * 64)) is None
+        assert db.scalar(select(AuthSession).where(AuthSession.token_hash == "a" * 64)) is not None
+        db.add(AuthSession(
+            user_id=user_id, token_hash="b" * 64,
+            expires_at=now - timedelta(minutes=5),
+        ))
+        db.commit()
+
+    _login_as_admin(client)
+    with db_module.SessionLocal() as db:
+        assert db.scalar(select(AuthSession).where(AuthSession.token_hash == "b" * 64)) is None
+        assert db.scalar(select(AuthSession).where(AuthSession.token_hash == "a" * 64)) is not None
+
+
 def test_concurrent_expired_session_cleanup_avoids_stale_data_error(
     client, monkeypatch: pytest.MonkeyPatch
 ) -> None:

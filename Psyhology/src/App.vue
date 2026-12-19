@@ -250,12 +250,13 @@ onBeforeUnmount(() => {
 
       <template v-else-if="isAdmin">
         <AdminPatientsView
-          v-if="adminTab === 'patients'"
+          v-show="adminTab === 'patients'"
+          :active="adminTab === 'patients'"
           @open-results="openAdminPatientResults"
         />
-        <AdminAllResultsView v-else-if="adminTab === 'all-results'" />
+        <AdminAllResultsView v-if="adminTab === 'all-results'" />
         <AdminResultsView
-          v-else
+          v-else-if="adminTab === 'results'"
           :initial-subject-code="selectedAdminSubjectCode"
         />
       </template>

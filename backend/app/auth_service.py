@@ -58,6 +58,10 @@ def create_auth_session(db: Session, user: User) -> tuple[str, AuthSession]:
     """Create a new server-side auth session and return (raw_token, AuthSession)."""
     raw_token = generate_session_token()
     now = utcnow()
+    db.execute(delete(AuthSession).where(
+        AuthSession.user_id == user.id,
+        AuthSession.expires_at <= now,
+    ))
     auth_session = AuthSession(
         token_hash=hash_session_token(raw_token),
         user_id=user.id,
