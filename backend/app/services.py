@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+import io
 from datetime import datetime, timezone
 from uuid import uuid4
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas as pdf_canvas
 
 from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
@@ -410,3 +421,121 @@ def get_saved_protocol(db: Session, session_code: str, subject: Subject) -> Save
     if protocol.subject_id != subject.id:
         raise AppError(403, "FORBIDDEN", "Нет доступа к чужому сеансу или протоколу.")
     return protocol
+
+
+def generate_protocol_report(db: Session, session_code: str, subject: Subject) -> bytes:
+    """Generate a PDF report for a saved protocol and return it as bytes."""
+    protocol = _load_protocol(db, session_code)
+    if protocol is None:
+        raise AppError(
+            404,
+            "PROTOCOL_NOT_FOUND",
+            f"Сохранённый протокол для сеанса '{session_code}' не найден.",
+        )
+    if protocol.subject_id != subject.id:
+        raise AppError(403, "FORBIDDEN", "Нет доступа к чужому сеансу или протоколу.")
+
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=A4)
+    width, height = A4
+    margin = 20 * mm
+    y = height - margin
+
+    def line(text: str, dy: float = 7 * mm, size: float = 9, bold: bool = False) -> None:
+        nonlocal y
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+        c.drawString(margin, y, text)
+        y -= dy
+
+    def section(title: str) -> None:
+        nonlocal y
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(margin, y, title)
+        y -= 6 * mm
+        c.setStrokeColorRGB(0.8, 0.8, 0.8)
+        c.line(margin, y, width - margin, y)
+        y -= 5 * mm
+
+    # Header
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(margin, y, "Отчёт по тестированию «Таблицы Шульте»")
+    y -= 10 * mm
+
+    # Metadata
+    section("Пациент и сессия")
+    line(f"Испытуемый: {subject.display_name}")
+    line(f"Код испытуемого: {subject.subject_code}")
+    line(f"Код сессии: {protocol.session_code}")
+    line(f"Код протокола: {protocol.protocol_code}")
+    line(f"Статус: {protocol.status}")
+    line(f"Завершён: {protocol.tested_at.strftime('%d.%m.%Y %H:%M')} UTC")
+    line(f"Сохранён: {protocol.saved_at.strftime('%d.%m.%Y %H:%M')} UTC")
+    y -= 3 * mm
+
+    # Conditions
+    section("Условия прохождения")
+    cond = protocol.conditions or {}
+    line(f"Режим: {cond.get('mode', '—')}")
+    line(f"Количество таблиц: {cond.get('table_count', '—')}")
+    line(f"Размер сетки: {cond.get('grid_size', '—')}")
+    line(f"Размер шрифта: {cond.get('font_size', '—')}")
+    line(f"Контраст: {cond.get('contrast', '—')}")
+    line(f"Таймер: {'Включён' if cond.get('show_timer') else 'Скрыт'}")
+    line(f"Звук ошибки: {'Включён' if cond.get('sound_on_error') else 'Выключён'}")
+    y -= 3 * mm
+
+    # Measurements table
+    section("Измерения по таблицам")
+    measurements = protocol.measurements or []
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(margin, y, "Таблица")
+    c.drawString(margin + 30 * mm, y, "Время (мс)")
+    c.drawString(margin + 70 * mm, y, "Ошибки")
+    y -= 5 * mm
+    c.setStrokeColorRGB(0.8, 0.8, 0.8)
+    c.line(margin, y, width - margin, y)
+    y -= 4 * mm
+    c.setFont("Helvetica", 9)
+    for m in sorted(measurements, key=lambda x: x.get("table_number", 0)):
+        c.drawString(margin, y, str(m.get("table_number", "—")))
+        c.drawString(margin + 30 * mm, y, str(m.get("duration_ms", "—")))
+        c.drawString(margin + 70 * mm, y, str(m.get("errors_count", "—")))
+        y -= 5 * mm
+    line(f"Итого время: {protocol.total_duration_ms} мс", dy=5 * mm)
+    line(f"Итого ошибок: {protocol.total_errors}", dy=5 * mm)
+    y -= 3 * mm
+
+    # Indices
+    section("Психофизиологические индексы (ЭР, ВР, ПУ)")
+    indices = protocol.indices or {}
+    if indices.get("available"):
+        line(f"ЭР (Эффективность работы): {indices.get('er', '—')} с")
+        line(f"ВР (Врабатываемость): {indices.get('vr', '—')}")
+        line(f"ПУ (Психическая устойчивость): {indices.get('pu', '—')}")
+    else:
+        line("Индексы недоступны: " + str(indices.get("reason", "недостаточно данных")))
+    y -= 5 * mm
+
+    # Chart
+    section("График времени по таблицам")
+    if measurements:
+        table_nums = [m.get("table_number", i + 1) for i, m in enumerate(measurements)]
+        durations = [m.get("duration_ms", 0) for m in measurements]
+        fig_buf = io.BytesIO()
+        plt.figure(figsize=(6.5, 2.5))
+        plt.bar([str(t) for t in table_nums], [d / 1000.0 for d in durations], color="#4a90e2")
+        plt.xlabel("Таблица")
+        plt.ylabel("Время (с)")
+        plt.title("Время прохождения по таблицам")
+        plt.tight_layout()
+        plt.savefig(fig_buf, format="png", dpi=150)
+        plt.close()
+        fig_buf.seek(0)
+        img = ImageReader(fig_buf)
+        c.drawImage(img, margin, y - 45 * mm, width=170 * mm, height=45 * mm)
+        y -= 55 * mm
+
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf.read()
