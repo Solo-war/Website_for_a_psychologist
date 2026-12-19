@@ -33,7 +33,7 @@ from app.auth_service import (
 from app.config import settings
 from app.db import get_db, init_db
 from app.errors import AppError, register_exception_handlers
-from app.models import SavedProtocol, Subject, TestSession, User
+from app.models import SavedProtocol, TestSession, User
 from app.schemas import (
     STATUS_LABELS,
     MAX_DB_OFFSET,
@@ -341,7 +341,7 @@ def patient_protocol_report(
 ):
     assert current_user.subject is not None
     protocol = get_saved_protocol(db, session_code, current_user.subject)
-    pdf_bytes = generate_protocol_report(db, session_code, current_user.subject)
+    pdf_bytes = generate_protocol_report(protocol, current_user.subject)
     filename_utf8 = f"отчёт_{protocol.protocol_code}.pdf"
     filename_ascii = f"report_{protocol.protocol_code}.pdf"
     encoded = quote(filename_utf8.encode("utf-8"))
@@ -361,8 +361,13 @@ def admin_protocol_report(
     db: Session = Depends(get_db),
 ):
     protocol = get_admin_protocol(db, session_code)
-    subject = db.get(Subject, protocol.subject_id)
-    pdf_bytes = generate_protocol_report(db, session_code, subject)
+    if protocol.subject is None:
+        raise AppError(
+            404,
+            "PROTOCOL_NOT_FOUND",
+            f"Сохранённый протокол для сеанса '{session_code}' не найден.",
+        )
+    pdf_bytes = generate_protocol_report(protocol, protocol.subject)
     filename_utf8 = f"отчёт_{protocol.protocol_code}.pdf"
     filename_ascii = f"report_{protocol.protocol_code}.pdf"
     encoded = quote(filename_utf8.encode("utf-8"))

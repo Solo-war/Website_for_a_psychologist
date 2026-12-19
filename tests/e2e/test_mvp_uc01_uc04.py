@@ -18,11 +18,6 @@ _SESSION_CODE_RE = re.compile(r"^SCH-[a-f0-9]+$")
 _USERNAME_RE = re.compile(r"^[a-z0-9._-]+$")
 
 
-def api_get(path: str) -> dict:
-    with urllib.request.urlopen(f"{BASE_URL}{path}", timeout=5) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
 def build_cleanup_sql(session_codes: list[str]) -> str:
     for code in session_codes:
         if not _SESSION_CODE_RE.fullmatch(code):
@@ -204,7 +199,7 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
             self.assertIn(patient_username, creds_card.inner_text())
             self.assertIn(patient_password, creds_card.inner_text())
             subject_code = (
-                page.locator(f'[data-testid^="patient-row-"]')
+                page.locator('[data-testid^="patient-row-"]')
                 .filter(has_text=patient_username)
                 .get_attribute("data-testid")
                 .replace("patient-row-", "")

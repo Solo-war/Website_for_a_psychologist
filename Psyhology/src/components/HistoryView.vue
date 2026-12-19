@@ -1,8 +1,9 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { getProtocol, getProtocols, getProtocolReport } from '@/api/client'
+import { getProtocol, getProtocols } from '@/api/client'
 import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
+import { downloadProtocolReportPdf } from '@/utils/download'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
 const props = defineProps({
@@ -21,76 +22,99 @@ const historySubject = ref(null)
 const PAGE_LIMIT = 50
 const offset = ref(0)
 const total = ref(0)
+let protocolsRequestId = 0
+let detailRequestId = 0
 
 const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
 const detailError = ref('')
 const loadingSessionCode = ref('')
+const isDownloadingReport = ref(false)
 
 async function loadProtocols(pageOffset = offset.value) {
-  if (isLoadingList.value) return
+  const requestId = ++protocolsRequestId
+  detailRequestId += 1
+  isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  isDownloadingReport.value = false
+  detailError.value = ''
   offset.value = pageOffset
   isLoadingList.value = true
   listError.value = ''
 
   try {
     const data = await getProtocols({ limit: PAGE_LIMIT, offset: offset.value })
+    if (requestId !== protocolsRequestId) return
     items.value = Array.isArray(data?.items) ? data.items : []
     total.value = data.total
     historySubject.value = data?.subject || props.subject
   } catch (err) {
-    listError.value = err?.message || 'Не удалось загрузить историю тестирований.'
+    if (requestId === protocolsRequestId) {
+      listError.value = err?.message || 'Не удалось загрузить историю тестирований.'
+    }
   } finally {
-    isLoadingList.value = false
+    if (requestId === protocolsRequestId) isLoadingList.value = false
   }
 }
 
 async function openProtocol(sessionCode) {
   if (isLoadingDetail.value) return
+  const requestId = ++detailRequestId
   isLoadingDetail.value = true
   loadingSessionCode.value = sessionCode
   detailError.value = ''
 
   try {
     const protocol = await getProtocol(sessionCode)
-    selectedProtocol.value = protocol
+    if (requestId === detailRequestId) {
+      selectedProtocol.value = protocol
+    }
   } catch (err) {
-    detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+    if (requestId === detailRequestId) {
+      detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+    }
   } finally {
-    isLoadingDetail.value = false
-    loadingSessionCode.value = ''
+    if (requestId === detailRequestId) {
+      isLoadingDetail.value = false
+      loadingSessionCode.value = ''
+    }
   }
 }
 
 function closeProtocolDetail() {
+  detailRequestId += 1
   selectedProtocol.value = null
+  isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  isDownloadingReport.value = false
   detailError.value = ''
 }
 
 async function downloadReport() {
-  if (!selectedProtocol.value) return
+  if (!selectedProtocol.value || isDownloadingReport.value) return
+  const requestId = detailRequestId
+  const { session_code: sessionCode, protocol_code: protocolCode } = selectedProtocol.value
+  isDownloadingReport.value = true
   detailError.value = ''
   try {
-    const response = await getProtocolReport(selectedProtocol.value.session_code, false)
-    if (!response.ok) throw new Error('Не удалось получить отчёт')
-    const blob = await response.blob()
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `report_${selectedProtocol.value.protocol_code}.pdf`
-    a.click()
-    window.URL.revokeObjectURL(url)
+    await downloadProtocolReportPdf({
+      sessionCode,
+      isAdmin: false,
+      protocolCode,
+    })
   } catch (err) {
-    detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+    if (requestId === detailRequestId) {
+      detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+    }
+  } finally {
+    if (requestId === detailRequestId) {
+      isDownloadingReport.value = false
+    }
   }
 }
 
 onMounted(() => {
   loadProtocols()
-})
-
-defineExpose({
-  refresh: loadProtocols,
 })
 </script>
 
@@ -117,9 +141,10 @@ defineExpose({
               type="button"
               class="btn btn-primary btn-sm"
               data-testid="report-btn"
+              :disabled="isDownloadingReport"
               @click="downloadReport"
             >
-              Сформировать отчёт
+              {{ isDownloadingReport ? 'Формирование…' : 'Сформировать отчёт' }}
             </button>
             <span class="badge badge-completed">
               {{ selectedProtocol.status_label || 'Завершён' }}
@@ -146,6 +171,18 @@ defineExpose({
             {{ formatDateTime(selectedProtocol.saved_at) }}
           </p>
         </div>
+      </div>
+
+      <div
+        v-if="detailError"
+        class="alert alert-error"
+        role="alert"
+        data-testid="protocol-detail-error"
+      >
+        <span>{{ detailError }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="detailError = ''">
+          Скрыть
+        </button>
       </div>
 
       <ProtocolSummary

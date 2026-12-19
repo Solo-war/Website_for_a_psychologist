@@ -3,11 +3,11 @@ import { computed, onMounted, ref } from 'vue'
 import {
   getAdminProtocol,
   getAdminProtocolsSummary,
-  getProtocolReport,
   listAdminPatients,
 } from '@/api/client'
 import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
+import { downloadProtocolReportPdf } from '@/utils/download'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
 const PAGE_LIMIT = 50
@@ -26,11 +26,13 @@ const loadError = ref('')
 const dateRangeError = ref('')
 const summary = ref(null)
 let summaryRequestId = 0
+let detailRequestId = 0
 
 const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
 const detailError = ref('')
 const loadingSessionCode = ref('')
+const isDownloadingReport = ref(false)
 
 const averages = computed(() => summary.value?.averages || null)
 const items = computed(() => summary.value?.items || [])
@@ -92,19 +94,24 @@ async function loadPatientsForFilter() {
   }
 }
 
-async function loadSummary(resetOffset = false) {
+async function loadSummary(resetOffset = false, { invalidateDetail = false } = {}) {
   const requestId = ++summaryRequestId
-  isLoadingDetail.value = false
-  loadingSessionCode.value = ''
-  detailError.value = ''
-  summary.value = null
-  loadError.value = ''
   if (dateFrom.value && dateTo.value && dateFrom.value > dateTo.value) {
     dateRangeError.value = 'Дата начала периода не может быть позже даты окончания.'
     isLoading.value = false
     return
   }
 
+  if (invalidateDetail) {
+    detailRequestId += 1
+    isLoadingDetail.value = false
+    loadingSessionCode.value = ''
+    isDownloadingReport.value = false
+    detailError.value = ''
+  }
+
+  summary.value = null
+  loadError.value = ''
   dateRangeError.value = ''
   if (resetOffset) {
     offset.value = 0
@@ -135,7 +142,7 @@ function handlePatientFilterChange() {
   if (chosen?.is_archived) {
     includeArchived.value = true
   }
-  loadSummary(true)
+  loadSummary(true, { invalidateDetail: true })
 }
 
 function handleIncludeArchivedChange() {
@@ -145,11 +152,11 @@ function handleIncludeArchivedChange() {
       subjectCode.value = ''
     }
   }
-  loadSummary(true)
+  loadSummary(true, { invalidateDetail: true })
 }
 
 function handleFilterChange() {
-  loadSummary(true)
+  loadSummary(true, { invalidateDetail: true })
 }
 
 function resetFilters() {
@@ -158,51 +165,65 @@ function resetFilters() {
   dateTo.value = ''
   includeArchived.value = true
   dateRangeError.value = ''
-  loadSummary(true)
+  loadSummary(true, { invalidateDetail: true })
 }
 
 function changePage(pageOffset) {
   offset.value = pageOffset
-  loadSummary(false)
+  loadSummary(false, { invalidateDetail: true })
 }
 
 async function openProtocol(sessionCode) {
   if (isLoadingDetail.value) return
-  const requestId = summaryRequestId
+  const requestId = ++detailRequestId
   isLoadingDetail.value = true
   loadingSessionCode.value = sessionCode
   detailError.value = ''
 
   try {
     const protocol = await getAdminProtocol(sessionCode)
-    if (requestId === summaryRequestId) selectedProtocol.value = protocol
+    if (requestId === detailRequestId) selectedProtocol.value = protocol
   } catch (err) {
-    if (requestId === summaryRequestId) {
+    if (requestId === detailRequestId) {
       detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
     }
   } finally {
-    if (requestId === summaryRequestId) {
+    if (requestId === detailRequestId) {
       isLoadingDetail.value = false
       loadingSessionCode.value = ''
     }
   }
 }
 
+function closeProtocolDetail() {
+  detailRequestId += 1
+  selectedProtocol.value = null
+  isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  isDownloadingReport.value = false
+  detailError.value = ''
+}
+
 async function downloadReport() {
-  if (!selectedProtocol.value) return
+  if (!selectedProtocol.value || isDownloadingReport.value) return
+  const requestId = detailRequestId
+  const { session_code: sessionCode, protocol_code: protocolCode } = selectedProtocol.value
+  isDownloadingReport.value = true
   detailError.value = ''
   try {
-    const response = await getProtocolReport(selectedProtocol.value.session_code, true)
-    if (!response.ok) throw new Error('Не удалось получить отчёт')
-    const blob = await response.blob()
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `report_${selectedProtocol.value.protocol_code}.pdf`
-    a.click()
-    window.URL.revokeObjectURL(url)
+    await downloadProtocolReportPdf({
+      sessionCode,
+      isAdmin: true,
+      protocolCode,
+    })
   } catch (err) {
-    detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+    if (requestId === detailRequestId) {
+      detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+    }
+  } finally {
+    if (requestId === detailRequestId) {
+      isDownloadingReport.value = false
+    }
   }
 }
 
@@ -225,7 +246,7 @@ onMounted(() => {
             type="button"
             class="btn btn-secondary btn-sm"
             data-testid="summary-back-to-list-btn"
-            @click="selectedProtocol = null"
+            @click="closeProtocolDetail"
           >
             ← Назад ко всем результатам
           </button>
@@ -233,9 +254,10 @@ onMounted(() => {
             type="button"
             class="btn btn-primary btn-sm"
             data-testid="report-btn"
+            :disabled="isDownloadingReport"
             @click="downloadReport"
           >
-            Сформировать отчёт
+            {{ isDownloadingReport ? 'Формирование…' : 'Сформировать отчёт' }}
           </button>
           <span class="badge badge-completed">
             {{ selectedProtocol.status_label || 'Завершён' }}
@@ -256,6 +278,18 @@ onMounted(() => {
           Тест завершён: {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
           {{ formatDateTime(selectedProtocol.saved_at) }}
         </p>
+      </div>
+
+      <div
+        v-if="detailError"
+        class="alert alert-error"
+        role="alert"
+        data-testid="protocol-detail-error"
+      >
+        <span>{{ detailError }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="detailError = ''">
+          Скрыть
+        </button>
       </div>
 
       <ProtocolSummary

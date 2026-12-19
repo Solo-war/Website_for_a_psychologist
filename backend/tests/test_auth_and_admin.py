@@ -1140,4 +1140,136 @@ def test_default_session_ttl_is_30_days_and_persists_cookie_max_age(client) -> N
         assert ttl == timedelta(hours=720)
 
 
+def test_http_exception_uses_unified_error_envelope(client) -> None:
+    not_found = client.get("/api/does-not-exist")
+    assert not_found.status_code == 404
+    nf_body = not_found.json()
+    assert "detail" not in nf_body
+    assert nf_body["error"]["code"] == "NOT_FOUND"
+    assert isinstance(nf_body["error"]["message"], str) and nf_body["error"]["message"]
+
+    method_not_allowed = client.post("/api/health")
+    assert method_not_allowed.status_code == 405
+    mna_body = method_not_allowed.json()
+    assert "detail" not in mna_body
+    assert mna_body["error"]["code"] == "METHOD_NOT_ALLOWED"
+    assert isinstance(mna_body["error"]["message"], str) and mna_body["error"]["message"]
+    assert "allow" in {k.lower() for k in method_not_allowed.headers}
+
+
+def test_sync_admin_user_raises_runtime_error_on_patient_username_collision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.db as db_module
+    from app.config import settings
+    from app.models import User
+    from app.security import hash_password
+
+    test_engine = create_engine(f"sqlite:///{tmp_path / 'collision.db'}")
+    db_module.Base.metadata.create_all(bind=test_engine)
+    session_maker = sessionmaker(bind=test_engine, expire_on_commit=False)
+
+    with session_maker() as db:
+        db.add(
+            User(
+                username="taken_patient",
+                password_hash=hash_password("Pass1234"),
+                role="patient",
+                display_name="Пациент",
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "taken_patient")
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "AdminPass1")
+    with session_maker() as db:
+        with pytest.raises(RuntimeError, match="taken_patient"):
+            db_module.sync_admin_user(db)
+
+    # Create admin with a free username, then attempt to collide on rename
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "real_admin")
+    with session_maker() as db:
+        db_module.sync_admin_user(db)
+
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "taken_patient")
+    with session_maker() as db:
+        with pytest.raises(RuntimeError, match="taken_patient"):
+            db_module.sync_admin_user(db)
+
+    test_engine.dispose()
+
+
+def test_init_db_rejects_invalid_max_retries() -> None:
+    import app.db as db_module
+
+    with pytest.raises(ValueError, match="max_retries must be >= 1"):
+        db_module.init_db(max_retries=0)
+
+
+def test_authenticate_user_inactive_without_patient_subject_and_dummy_verify(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.auth_service as auth_service_module
+    import app.db as db_module
+    from app.errors import AppError
+    from app.models import Subject, User
+    from app.security import hash_password
+
+    with db_module.SessionLocal() as db:
+        inactive_orphan = User(
+            username="orphan_inactive",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Без карточки",
+            is_active=False,
+        )
+        inactive_demo_user = User(
+            username="demo_inactive",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Демо",
+            is_active=False,
+        )
+        db.add_all([inactive_orphan, inactive_demo_user])
+        db.flush()
+        db.add(
+            Subject(
+                subject_code="SUBJ-demo-inact",
+                display_name="Демо",
+                user_id=inactive_demo_user.id,
+                is_demo=True,
+                is_archived=False,
+            )
+        )
+        db.commit()
+
+    with db_module.SessionLocal() as db:
+        with pytest.raises(AppError) as orphan_exc:
+            auth_service_module.authenticate_user(db, "orphan_inactive", "Pass1234")
+        assert orphan_exc.value.status_code == 403
+        assert orphan_exc.value.code == "ACCOUNT_DISABLED"
+        assert "архивир" not in orphan_exc.value.message.lower()
+
+        with pytest.raises(AppError) as demo_exc:
+            auth_service_module.authenticate_user(db, "demo_inactive", "Pass1234")
+        assert demo_exc.value.status_code == 403
+        assert demo_exc.value.code == "ACCOUNT_DISABLED"
+        assert "архивир" not in demo_exc.value.message.lower()
+
+    verify_calls = 0
+    original_verify = auth_service_module.verify_password
+
+    def counting_verify(password: str, password_hash: str) -> bool:
+        nonlocal verify_calls
+        verify_calls += 1
+        return original_verify(password, password_hash)
+
+    monkeypatch.setattr(auth_service_module, "verify_password", counting_verify)
+    with db_module.SessionLocal() as db:
+        with pytest.raises(AppError) as missing_exc:
+            auth_service_module.authenticate_user(db, "no_such_user", "Pass1234")
+        assert missing_exc.value.status_code == 401
+        assert missing_exc.value.code == "INVALID_CREDENTIALS"
+    assert verify_calls == 1
 

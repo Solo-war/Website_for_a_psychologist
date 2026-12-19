@@ -120,4 +120,35 @@ describe('TestRunner behavior', () => {
     expect(wrapper.emitted('session-finished')[0][0].status).toBe('aborted')
     wrapper.unmount()
   })
+
+  it('keeps "Повторить прерывание" button enabled after failure and completes abort on retry', async () => {
+    apiClient.abortSession
+      .mockRejectedValueOnce(new Error('Temporary network failure'))
+      .mockResolvedValueOnce(makeSession('aborted'))
+
+    const wrapper = mount(TestRunner)
+    await wrapper.get('[data-testid="start-test-btn"]').trigger('click')
+    await flushPromises()
+
+    const abortBtn = wrapper.get('[data-testid="abort-test-btn"]')
+    await abortBtn.trigger('click')
+    await flushPromises()
+
+    expect(abortBtn.text()).toBe('Повторить прерывание')
+    expect(abortBtn.attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="cell-1"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="test-action-error"]').text()).toContain(
+      'Temporary network failure',
+    )
+
+    await abortBtn.trigger('click')
+    await flushPromises()
+
+    expect(apiClient.abortSession).toHaveBeenCalledTimes(2)
+    expect(apiClient.abortSession).toHaveBeenNthCalledWith(1, 'SCH-runner1', 1)
+    expect(apiClient.abortSession).toHaveBeenNthCalledWith(2, 'SCH-runner1', 1)
+    expect(wrapper.emitted('session-finished')).toHaveLength(1)
+    expect(wrapper.emitted('session-finished')[0][0].status).toBe('aborted')
+    wrapper.unmount()
+  })
 })

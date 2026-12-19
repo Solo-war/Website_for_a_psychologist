@@ -39,10 +39,10 @@ const showTimer = computed(() => session.value?.conditions?.show_timer !== false
 const canAbort = computed(
   () =>
     stage.value === 'active' &&
-    !hasClickedInCurrentTable.value &&
     !isSubmitting.value &&
     !isAborting.value &&
-    !pendingTablePayload.value,
+    !pendingTablePayload.value &&
+    (!hasClickedInCurrentTable.value || pendingAbort.value),
 )
 
 function stopTimer() {
@@ -89,8 +89,10 @@ async function handleStartTest() {
     stage.value = 'active'
     setupTable(1)
   } catch (err) {
+    if (disposed) return
     startError.value = err?.message || 'Не удалось начать тестовый сеанс.'
   } finally {
+    if (disposed) return
     isStarting.value = false
   }
 }
@@ -103,6 +105,10 @@ function triggerWrongFlash(num) {
   wrongCell.value = null
   nextTick(() => {
     if (disposed) return
+    if (wrongTimeoutId !== null) {
+      clearTimeout(wrongTimeoutId)
+      wrongTimeoutId = null
+    }
     wrongCell.value = num
     wrongTimeoutId = setTimeout(() => {
       wrongCell.value = null
@@ -142,9 +148,11 @@ async function submitCompletedTable(payload) {
 
     setupTable(currentTableNumber.value + 1)
   } catch (err) {
+    if (disposed) return
     pendingTablePayload.value = payload
     actionError.value = err?.message || 'Не удалось сохранить измерение таблицы.'
   } finally {
+    if (disposed) return
     isSubmitting.value = false
   }
 }
@@ -198,8 +206,10 @@ async function handleAbortTest() {
     session.value = aborted
     emit('session-finished', aborted)
   } catch (err) {
+    if (disposed) return
     actionError.value = err?.message || 'Не удалось прервать тестирование.'
   } finally {
+    if (disposed) return
     isAborting.value = false
   }
 }

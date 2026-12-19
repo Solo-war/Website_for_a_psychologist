@@ -3,11 +3,11 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   getAdminPatientProtocols,
   getAdminProtocol,
-  getProtocolReport,
   listAdminPatients,
 } from '@/api/client'
 import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
+import { downloadProtocolReportPdf } from '@/utils/download'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
 const props = defineProps({
@@ -36,6 +36,7 @@ const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
 const detailError = ref('')
 const loadingSessionCode = ref('')
+const isDownloadingReport = ref(false)
 
 const selectedPatient = computed(() =>
   patients.value.find((p) => p.subject_code === selectedSubjectCode.value) || null,
@@ -45,6 +46,8 @@ async function loadPatientProtocols(subjectCode, pageOffset = 0) {
   const requestId = ++protocolsRequestId
   detailRequestId += 1
   isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  isDownloadingReport.value = false
   offset.value = pageOffset
   total.value = 0
   selectedProtocol.value = null
@@ -126,21 +129,35 @@ async function openProtocol(sessionCode) {
   }
 }
 
+function closeProtocolDetail() {
+  detailRequestId += 1
+  selectedProtocol.value = null
+  isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  isDownloadingReport.value = false
+  detailError.value = ''
+}
+
 async function downloadReport() {
-  if (!selectedProtocol.value) return
+  if (!selectedProtocol.value || isDownloadingReport.value) return
+  const requestId = detailRequestId
+  const { session_code: sessionCode, protocol_code: protocolCode } = selectedProtocol.value
+  isDownloadingReport.value = true
   detailError.value = ''
   try {
-    const response = await getProtocolReport(selectedProtocol.value.session_code, true)
-    if (!response.ok) throw new Error('Не удалось получить отчёт')
-    const blob = await response.blob()
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `report_${selectedProtocol.value.protocol_code}.pdf`
-    a.click()
-    window.URL.revokeObjectURL(url)
+    await downloadProtocolReportPdf({
+      sessionCode,
+      isAdmin: true,
+      protocolCode,
+    })
   } catch (err) {
-    detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+    if (requestId === detailRequestId) {
+      detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+    }
+  } finally {
+    if (requestId === detailRequestId) {
+      isDownloadingReport.value = false
+    }
   }
 }
 
@@ -176,7 +193,7 @@ onMounted(() => {
             type="button"
             class="btn btn-secondary btn-sm"
             data-testid="admin-back-to-list-btn"
-            @click="selectedProtocol = null"
+            @click="closeProtocolDetail"
           >
             ← Назад к списку протоколов
           </button>
@@ -184,9 +201,10 @@ onMounted(() => {
             type="button"
             class="btn btn-primary btn-sm"
             data-testid="report-btn"
+            :disabled="isDownloadingReport"
             @click="downloadReport"
           >
-            Сформировать отчёт
+            {{ isDownloadingReport ? 'Формирование…' : 'Сформировать отчёт' }}
           </button>
           <span class="badge badge-completed">
             {{ selectedProtocol.status_label || 'Завершён' }}
@@ -212,6 +230,18 @@ onMounted(() => {
           Тест завершён: {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
           {{ formatDateTime(selectedProtocol.saved_at) }}
         </p>
+      </div>
+
+      <div
+        v-if="detailError"
+        class="alert alert-error"
+        role="alert"
+        data-testid="protocol-detail-error"
+      >
+        <span>{{ detailError }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="detailError = ''">
+          Скрыть
+        </button>
       </div>
 
       <ProtocolSummary

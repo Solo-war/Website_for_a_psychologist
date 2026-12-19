@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Generator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import create_engine, delete, event, func, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -12,6 +12,9 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.security import hash_password, normalize_username, verify_password
+
+if TYPE_CHECKING:
+    from app.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +26,7 @@ def _build_engine_kwargs(database_url: str) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"pool_pre_ping": True}
     if database_url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
-        if database_url.endswith(":memory:") or ":memory:" in database_url:
+        if ":memory:" in database_url:
             kwargs["poolclass"] = StaticPool
     return kwargs
 
@@ -51,7 +54,31 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def sync_admin_user(db: Session):
+def _raise_if_admin_username_conflicts(
+    db: Session,
+    target_username: str,
+    *,
+    exclude_user_id: int | None = None,
+    cause: Exception | None = None,
+) -> None:
+    from app.models import User
+
+    stmt = select(User).where(User.username == target_username)
+    if exclude_user_id is not None:
+        stmt = stmt.where(User.id != exclude_user_id)
+    conflict = db.scalar(stmt)
+    if conflict is not None and (exclude_user_id is not None or conflict.role != "admin"):
+        kind = "a non-admin" if conflict.role != "admin" else "another"
+        message = (
+            f"ADMIN_USERNAME '{target_username}' conflicts with {kind} existing "
+            f"account (role='{conflict.role}')."
+        )
+        if cause is not None:
+            raise RuntimeError(message) from cause
+        raise RuntimeError(message)
+
+
+def sync_admin_user(db: Session) -> User:
     """Ensure the single admin account exists and matches configured env credentials."""
     from app.models import AuthSession, User
 
@@ -60,6 +87,7 @@ def sync_admin_user(db: Session):
 
     admin = db.scalar(select(User).where(User.role == "admin"))
     if admin is None:
+        _raise_if_admin_username_conflicts(db, target_username)
         admin = User(
             username=target_username,
             password_hash=hash_password(settings.ADMIN_PASSWORD),
@@ -72,14 +100,16 @@ def sync_admin_user(db: Session):
             db.commit()
             db.refresh(admin)
             return admin
-        except IntegrityError:
+        except IntegrityError as exc:
             db.rollback()
             admin = db.scalar(select(User).where(User.role == "admin"))
             if admin is None:
+                _raise_if_admin_username_conflicts(db, target_username, cause=exc)
                 raise
 
     credentials_changed = False
     if admin.username != target_username:
+        _raise_if_admin_username_conflicts(db, target_username, exclude_user_id=admin.id)
         admin.username = target_username
         credentials_changed = True
     if not verify_password(settings.ADMIN_PASSWORD, admin.password_hash):
@@ -94,7 +124,14 @@ def sync_admin_user(db: Session):
         db.flush()
         db.execute(delete(AuthSession).where(AuthSession.user_id == admin.id))
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        _raise_if_admin_username_conflicts(
+            db, target_username, exclude_user_id=admin.id, cause=exc
+        )
+        raise
     db.refresh(admin)
     return admin
 
@@ -108,6 +145,8 @@ def init_db(
 
     retries = settings.DB_INIT_MAX_RETRIES if max_retries is None else max_retries
     delay = settings.DB_INIT_RETRY_DELAY_SECONDS if retry_delay is None else retry_delay
+    if retries < 1:
+        raise ValueError("max_retries must be >= 1")
 
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   createAdminPatient,
   listAdminPatients,
@@ -17,14 +17,13 @@ const emit = defineEmits(['open-results'])
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
 
 function generateReadablePassword(length = 10) {
-  const bytes = new Uint8Array(length)
-  if (globalThis.crypto?.getRandomValues) {
-    globalThis.crypto.getRandomValues(bytes)
-  } else {
-    for (let i = 0; i < length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256)
-    }
+  if (typeof globalThis.crypto?.getRandomValues !== 'function') {
+    throw new Error(
+      'Генерация пароля недоступна: браузер не поддерживает криптографически стойкий генератор случайных чисел.',
+    )
   }
+  const bytes = new Uint8Array(length)
+  globalThis.crypto.getRandomValues(bytes)
   return Array.from(bytes, (b) => PASSWORD_ALPHABET[b % PASSWORD_ALPHABET.length]).join('')
 }
 
@@ -34,6 +33,22 @@ const listError = ref('')
 const searchQuery = ref('')
 const includeArchived = ref(true)
 let listRequestId = 0
+let searchDebounceId = null
+
+function clearSearchDebounce() {
+  if (searchDebounceId !== null) {
+    clearTimeout(searchDebounceId)
+    searchDebounceId = null
+  }
+}
+
+function handleSearchInput() {
+  clearSearchDebounce()
+  searchDebounceId = setTimeout(() => {
+    searchDebounceId = null
+    loadPatients()
+  }, 250)
+}
 
 const showCreateForm = ref(false)
 const createDisplayName = ref('')
@@ -63,6 +78,7 @@ const isMutating = computed(() =>
 )
 
 async function loadPatients() {
+  clearSearchDebounce()
   const requestId = ++listRequestId
   isLoading.value = true
   listError.value = ''
@@ -86,14 +102,25 @@ function toggleCreateForm() {
   if (isMutating.value) return
   showCreateForm.value = !showCreateForm.value
   createError.value = ''
+  actionError.value = ''
 }
 
 function fillGeneratedCreatePassword() {
-  createPassword.value = generateReadablePassword(10)
+  createError.value = ''
+  try {
+    createPassword.value = generateReadablePassword(10)
+  } catch (err) {
+    createError.value = err?.message || 'Не удалось сгенерировать пароль.'
+  }
 }
 
 function fillGeneratedResetPassword() {
-  resetPasswordValue.value = generateReadablePassword(10)
+  resetError.value = ''
+  try {
+    resetPasswordValue.value = generateReadablePassword(10)
+  } catch (err) {
+    resetError.value = err?.message || 'Не удалось сгенерировать пароль.'
+  }
 }
 
 async function copyCredentials() {
@@ -147,6 +174,7 @@ function startEdit(patient) {
   if (isMutating.value) return
   resettingCode.value = ''
   resetError.value = ''
+  actionError.value = ''
   editingCode.value = patient.subject_code
   editDisplayName.value = patient.display_name
   editUsername.value = patient.username || ''
@@ -168,7 +196,7 @@ async function handleUpdatePatient(patient) {
     const payload = {
       display_name: editDisplayName.value,
     }
-    if (patient.username !== null) {
+    if (patient.username != null) {
       payload.username = editUsername.value
     }
     await updateAdminPatient(patient.subject_code, payload)
@@ -185,6 +213,7 @@ function startResetPassword(patient) {
   if (isMutating.value) return
   editingCode.value = ''
   editError.value = ''
+  actionError.value = ''
   resettingCode.value = patient.subject_code
   resetPasswordValue.value = ''
   resetError.value = ''
@@ -238,6 +267,10 @@ async function handleToggleArchive(patient) {
 
 onMounted(() => {
   loadPatients()
+})
+
+onBeforeUnmount(() => {
+  clearSearchDebounce()
 })
 
 watch(() => props.active, (active) => {
@@ -394,7 +427,7 @@ watch(() => props.active, (active) => {
           class="text-input search-input"
           placeholder="Поиск по имени, логину или коду…"
           data-testid="patients-search-input"
-          @input="loadPatients"
+          @input="handleSearchInput"
         />
         <label class="checkbox-label">
           <input
@@ -482,7 +515,7 @@ watch(() => props.active, (active) => {
               Изменить
             </button>
             <button
-              v-if="patient.username !== null"
+              v-if="patient.username != null"
               type="button"
               class="btn btn-secondary btn-sm"
               :data-testid="`reset-password-btn-${patient.subject_code}`"
@@ -492,7 +525,7 @@ watch(() => props.active, (active) => {
               Сменить пароль
             </button>
             <button
-              v-if="patient.username !== null"
+              v-if="patient.username != null"
               type="button"
               class="btn btn-sm"
               :class="patient.is_archived ? 'btn-secondary' : 'btn-danger-outline'"
@@ -523,7 +556,7 @@ watch(() => props.active, (active) => {
                   required
                 />
               </div>
-              <div v-if="patient.username !== null" class="field-group">
+              <div v-if="patient.username != null" class="field-group">
                 <label class="field-label">Логин</label>
                 <input
                   v-model="editUsername"

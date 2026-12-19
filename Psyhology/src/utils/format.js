@@ -4,7 +4,7 @@
  * @returns {string}
  */
 export function formatSeconds(durationMs) {
-  if (typeof durationMs !== 'number' || Number.isNaN(durationMs)) {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs)) {
     return '—'
   }
   return `${(Math.max(0, durationMs) / 1000).toFixed(2)} с`

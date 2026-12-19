@@ -1,5 +1,5 @@
 <script setup>
-import { watchEffect } from 'vue'
+import { watch } from 'vue'
 
 const props = defineProps({
   offset: { type: Number, required: true },
@@ -10,12 +10,15 @@ const props = defineProps({
 
 const emit = defineEmits(['change'])
 
-watchEffect(() => {
-  if (!props.disabled && props.offset > 0 && props.offset >= props.total) {
-    const lastOffset = Math.max(0, Math.floor((props.total - 1) / props.limit) * props.limit)
-    emit('change', lastOffset)
-  }
-}, { flush: 'post' })
+watch(
+  () => [props.total, props.offset, props.limit],
+  ([total, offset, limit]) => {
+    if (!props.disabled && limit > 0 && offset > 0 && offset >= total) {
+      const lastOffset = Math.max(0, Math.floor((total - 1) / limit) * limit)
+      emit('change', lastOffset)
+    }
+  },
+)
 </script>
 
 <template>

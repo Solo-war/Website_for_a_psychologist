@@ -97,17 +97,28 @@ def test_admin_report_endpoint_returns_pdf(client: TestClient) -> None:
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/pdf"
+    assert "attachment" in resp.headers["content-disposition"]
+    assert "report_" in resp.headers["content-disposition"]
+    assert resp.headers["cache-control"] == "no-store"
     assert resp.content.startswith(b"%PDF")
+
+
+def test_admin_report_endpoint_unauthenticated(client: TestClient) -> None:
+    resp = client.get("/api/admin/protocols/SCH-admin1/report")
+
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "UNAUTHENTICATED"
 
 
 def test_admin_report_endpoint_forbidden_for_patient(client: TestClient) -> None:
     subject = _create_patient_in_db("admin_report_forbidden")
     session_code = _create_saved_protocol_for_subject(subject)
-    _login(client, f"admin_report_forbidden")
+    _login(client, "admin_report_forbidden")
 
     resp = client.get(f"/api/admin/protocols/{session_code}/report")
 
     assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "FORBIDDEN"
 
 
 def test_admin_report_endpoint_not_found(client: TestClient) -> None:
@@ -116,3 +127,4 @@ def test_admin_report_endpoint_not_found(client: TestClient) -> None:
     resp = client.get("/api/admin/protocols/SCH-nonexistent/report")
 
     assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "PROTOCOL_NOT_FOUND"

@@ -351,17 +351,24 @@ describe('Admin UI views', () => {
   })
 
   it('keeps patient search results from the latest filter request', async () => {
-    const wrapper = mount(AdminPatientsView)
-    await flushPromises()
-    let resolveOld
-    apiClient.listAdminPatients.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
-    await wrapper.get('[data-testid="patients-search-input"]').setValue('И')
-    apiClient.listAdminPatients.mockResolvedValueOnce({ total: 0, items: [] })
-    await wrapper.get('[data-testid="patients-search-input"]').setValue('Несуществующий')
-    await flushPromises()
-    resolveOld({ total: 1, items: [SAMPLE_PATIENT] })
-    await flushPromises()
-    expect(wrapper.find('[data-testid="patients-empty"]').exists()).toBe(true)
-    wrapper.unmount()
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(AdminPatientsView)
+      await flushPromises()
+      let resolveOld
+      apiClient.listAdminPatients.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
+      await wrapper.get('[data-testid="patients-search-input"]').setValue('И')
+      await vi.advanceTimersByTimeAsync(250)
+      apiClient.listAdminPatients.mockResolvedValueOnce({ total: 0, items: [] })
+      await wrapper.get('[data-testid="patients-search-input"]').setValue('Несуществующий')
+      await vi.advanceTimersByTimeAsync(250)
+      await flushPromises()
+      resolveOld({ total: 1, items: [SAMPLE_PATIENT] })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="patients-empty"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

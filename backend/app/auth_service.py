@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 from datetime import timedelta
 
 from fastapi import Depends, Request
@@ -13,45 +14,82 @@ from app.models import AuthSession, User
 from app.schemas import AuthMeResponse, AuthUserResponse, SubjectResponse
 from app.security import (
     generate_session_token,
+    hash_password,
     hash_session_token,
     normalize_username,
     verify_password,
 )
 from app.services import ensure_utc, utcnow
 
+_DUMMY_PASSWORD_HASH = hash_password("dummy-password-for-timing-mitigation")
+
 
 def authenticate_user(db: Session, username: str, password: str) -> User:
     """Validate login credentials and active status, returning the User."""
     normalized = normalize_username(username)
     if not normalized:
+        verify_password(password, _DUMMY_PASSWORD_HASH)
         raise AppError(401, "INVALID_CREDENTIALS", "Неверный логин или пароль.")
 
     stmt = (
         select(User)
         .options(joinedload(User.subject))
         .where(User.username == normalized)
-        .with_for_update(of=User)
     )
     user = db.execute(stmt).scalar_one_or_none()
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None:
+        verify_password(password, _DUMMY_PASSWORD_HASH)
         raise AppError(401, "INVALID_CREDENTIALS", "Неверный логин или пароль.")
 
-    if not user.is_active:
+    verified_hash = user.password_hash
+    if not verify_password(password, verified_hash):
+        raise AppError(401, "INVALID_CREDENTIALS", "Неверный логин или пароль.")
+
+    # Acquire the row lock only after CPU-heavy scrypt verification so login
+    # still serializes with concurrent password reset / archival on PostgreSQL.
+    locked_stmt = (
+        select(User)
+        .options(joinedload(User.subject))
+        .where(User.id == user.id)
+        .with_for_update(of=User)
+        .execution_options(populate_existing=True)
+    )
+    locked_user = db.execute(locked_stmt).scalar_one_or_none()
+    if locked_user is None or not hmac.compare_digest(locked_user.password_hash, verified_hash):
+        raise AppError(401, "INVALID_CREDENTIALS", "Неверный логин или пароль.")
+
+    if not locked_user.is_active:
+        if (
+            locked_user.role == "patient"
+            and locked_user.subject is not None
+            and not locked_user.subject.is_demo
+        ):
+            raise AppError(
+                403,
+                "ACCOUNT_ARCHIVED",
+                "Учётная запись архивирована. Обратитесь к психологу.",
+            )
         raise AppError(
             403,
-            "ACCOUNT_ARCHIVED",
-            "Учётная запись архивирована. Обратитесь к психологу.",
+            "ACCOUNT_DISABLED",
+            "Учётная запись отключена. Обратитесь к администратору.",
         )
 
-    if user.role == "patient":
-        if user.subject is None or user.subject.is_archived or user.subject.is_demo:
+    if locked_user.role == "patient":
+        if locked_user.subject is None or locked_user.subject.is_demo:
+            raise AppError(
+                403,
+                "ACCOUNT_DISABLED",
+                "Учётная запись недоступна. Обратитесь к администратору.",
+            )
+        if locked_user.subject.is_archived:
             raise AppError(
                 403,
                 "ACCOUNT_ARCHIVED",
                 "Учётная запись архивирована. Обратитесь к психологу.",
             )
 
-    return user
+    return locked_user
 
 
 def create_auth_session(db: Session, user: User) -> tuple[str, AuthSession]:

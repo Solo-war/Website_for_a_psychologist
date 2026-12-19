@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 import app.db as db_module
-from app.config import settings
 from app.models import SavedProtocol, Subject, TestSession, User
 from app.security import hash_password
 
@@ -92,20 +91,30 @@ def _create_saved_protocol_for_subject(subject: Subject, session_code: str = "SC
 def test_patient_report_endpoint_returns_pdf(client: TestClient) -> None:
     subject = _create_patient_in_db("report_patient_ep")
     session_code = _create_saved_protocol_for_subject(subject)
-    _login(client, f"report_patient_ep")
+    _login(client, "report_patient_ep")
 
     resp = client.get(f"/api/protocols/{session_code}/report")
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/pdf"
+    assert "attachment" in resp.headers["content-disposition"]
+    assert "report_" in resp.headers["content-disposition"]
+    assert resp.headers["cache-control"] == "no-store"
     assert resp.content.startswith(b"%PDF")
+
+
+def test_patient_report_endpoint_unauthenticated(client: TestClient) -> None:
+    resp = client.get("/api/protocols/SCH-report1/report")
+
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "UNAUTHENTICATED"
 
 
 def test_patient_report_endpoint_forbidden_for_other_patient(client: TestClient) -> None:
     owner = _create_patient_in_db("report_owner_ep")
-    other = _create_patient_in_db("report_other_ep")
+    _create_patient_in_db("report_other_ep")
     session_code = _create_saved_protocol_for_subject(owner, session_code="SCH-report2")
-    _login(client, f"report_other_ep")
+    _login(client, "report_other_ep")
 
     resp = client.get(f"/api/protocols/{session_code}/report")
 
@@ -114,8 +123,8 @@ def test_patient_report_endpoint_forbidden_for_other_patient(client: TestClient)
 
 
 def test_patient_report_endpoint_not_found(client: TestClient) -> None:
-    subject = _create_patient_in_db("report_patient_nf")
-    _login(client, f"report_patient_nf")
+    _create_patient_in_db("report_patient_nf")
+    _login(client, "report_patient_nf")
 
     resp = client.get("/api/protocols/SCH-nonexistent/report")
 

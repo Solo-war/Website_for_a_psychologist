@@ -58,18 +58,89 @@ it('ignores a delayed 401 from the previous login', async () => {
   expect(unauthorized).not.toHaveBeenCalled()
 })
 
-it('getProtocolReport calls fetch with report endpoint and pdf accept header', async () => {
-  const fetch = vi.fn().mockResolvedValue(new Response(''))
+it('getProtocolReport calls fetch with URL-encoded report endpoint and pdf accept header', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response('%PDF-1.4', { status: 200 }))
   vi.stubGlobal('fetch', fetch)
-  await getProtocolReport('SCH-test123')
-  expect(fetch).toHaveBeenLastCalledWith('/api/protocols/SCH-test123/report', expect.objectContaining({
-    credentials: 'same-origin',
-    headers: { Accept: 'application/pdf' },
-  }))
 
-  await getProtocolReport('SCH-test123', true)
-  expect(fetch).toHaveBeenLastCalledWith('/api/admin/protocols/SCH-test123/report', expect.objectContaining({
-    credentials: 'same-origin',
-    headers: { Accept: 'application/pdf' },
-  }))
+  const patientResponse = await getProtocolReport('SCH/a b')
+  expect(patientResponse).toBeInstanceOf(Response)
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/protocols/SCH%2Fa%20b/report',
+    expect.objectContaining({
+      method: 'GET',
+      credentials: 'same-origin',
+    }),
+  )
+  expect(new Headers(fetch.mock.calls.at(-1)[1].headers).get('Accept')).toBe('application/pdf')
+
+  const adminResponse = await getProtocolReport('SCH/a b', true)
+  expect(adminResponse).toBeInstanceOf(Response)
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/admin/protocols/SCH%2Fa%20b/report',
+    expect.objectContaining({
+      method: 'GET',
+      credentials: 'same-origin',
+    }),
+  )
+  expect(new Headers(fetch.mock.calls.at(-1)[1].headers).get('Accept')).toBe('application/pdf')
+})
+
+it('getProtocolReport invokes unauthorizedHandler on 401 and respects authVersion', async () => {
+  const unauthorized = vi.fn()
+  setUnauthorizedHandler(unauthorized)
+
+  let resolveDelayed
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Требуется вход' } }), {
+        status: 401,
+      }),
+    )
+    .mockReturnValueOnce(new Promise((resolve) => { resolveDelayed = resolve }))
+    .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+
+  vi.stubGlobal('fetch', fetch)
+
+  await expect(getProtocolReport('SCH-401')).rejects.toMatchObject({
+    name: 'ApiError',
+    status: 401,
+    code: 'UNAUTHENTICATED',
+    message: 'Требуется вход',
+  })
+  expect(unauthorized).toHaveBeenCalledTimes(1)
+
+  const staleRequest = getProtocolReport('SCH-stale')
+  await login('next_user', 'password')
+  resolveDelayed(new Response('{}', { status: 401 }))
+  await expect(staleRequest).rejects.toMatchObject({ name: 'ApiError', status: 401 })
+  expect(unauthorized).toHaveBeenCalledTimes(1)
+})
+
+it('getProtocolReport throws ApiError with backend error code and message when response is not ok', async () => {
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        error: { code: 'PROTOCOL_NOT_FOUND', message: 'Протокол не найден' },
+      }),
+      { status: 404 },
+    ),
+  )
+  vi.stubGlobal('fetch', fetch)
+
+  await expect(getProtocolReport('SCH-missing')).rejects.toMatchObject({
+    name: 'ApiError',
+    status: 404,
+    code: 'PROTOCOL_NOT_FOUND',
+    message: 'Протокол не найден',
+  })
+})
+
+it('getProtocolReport wraps rejected fetch in ApiError with NETWORK_ERROR', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network down')))
+
+  await expect(getProtocolReport('SCH-net')).rejects.toMatchObject({
+    name: 'ApiError',
+    status: 0,
+    code: 'NETWORK_ERROR',
+  })
 })

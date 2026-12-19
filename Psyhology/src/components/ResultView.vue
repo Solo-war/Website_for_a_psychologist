@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { saveProtocol } from '@/api/client'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
 import { formatDateTime } from '@/utils/format'
@@ -18,17 +18,6 @@ const saveError = ref('')
 const saveMessage = ref('')
 const savedProtocol = ref(null)
 const isSaved = ref(Boolean(props.session?.is_saved))
-
-watch(
-  () => props.session.session_code,
-  () => {
-    isSaving.value = false
-    saveError.value = ''
-    saveMessage.value = ''
-    savedProtocol.value = null
-    isSaved.value = Boolean(props.session?.is_saved)
-  },
-)
 
 const isCompleted = computed(() => props.session?.status === 'completed')
 const statusLabel = computed(

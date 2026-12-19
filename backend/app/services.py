@@ -1,38 +1,19 @@
 from __future__ import annotations
 
 import io
+import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdf_canvas
-
-# Регистрируем шрифты с поддержкой кириллицы (DejaVu, ставится через fonts-dejavu-core в Dockerfile)
-_DEJAVU_DIR = "/usr/share/fonts/truetype/dejavu"
-try:
-    pdfmetrics.registerFont(TTFont("DejaVu", f"{_DEJAVU_DIR}/DejaVuSans.ttf"))
-    pdfmetrics.registerFont(TTFont("DejaVu-Bold", f"{_DEJAVU_DIR}/DejaVuSans-Bold.ttf"))
-except Exception:
-    # Fallback к встроенным шрифтам (кириллица не отобразится, но PDF соберётся)
-    pass
-
-_FONT = "DejaVu"
-_FONT_BOLD = "DejaVu-Bold"
-try:
-    pdfmetrics.getFont(_FONT)
-except Exception:
-    _FONT = "Helvetica"
-    _FONT_BOLD = "Helvetica-Bold"
-
 from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, joinedload
@@ -42,6 +23,7 @@ from app.models import SavedProtocol, SessionTableMeasurement, Subject, TestSess
 from app.schemas import (
     INCOMPLETE_SERIES_INDICES_REASON,
     MAX_DB_INTEGER,
+    STATUS_LABELS,
     ZERO_DURATION_INDICES_REASON,
     AbortSessionRequest,
     IndicesBlock,
@@ -49,6 +31,27 @@ from app.schemas import (
     TableMeasurement,
     TestConditions,
 )
+
+matplotlib.use("Agg")
+
+logger = logging.getLogger(__name__)
+
+# Регистрируем шрифты с поддержкой кириллицы (DejaVu, ставится через fonts-dejavu-core в Dockerfile)
+_DEJAVU_DIR = "/usr/share/fonts/truetype/dejavu"
+try:
+    pdfmetrics.registerFont(TTFont("DejaVu", f"{_DEJAVU_DIR}/DejaVuSans.ttf"))
+    pdfmetrics.registerFont(TTFont("DejaVu-Bold", f"{_DEJAVU_DIR}/DejaVuSans-Bold.ttf"))
+    _FONT = "DejaVu"
+    _FONT_BOLD = "DejaVu-Bold"
+except Exception as exc:
+    # Fallback к встроенным шрифтам (кириллица не отобразится, но PDF соберётся)
+    logger.warning(
+        "Не удалось загрузить шрифты DejaVu из %s (%s); используется fallback Helvetica.",
+        _DEJAVU_DIR,
+        exc,
+    )
+    _FONT = "Helvetica"
+    _FONT_BOLD = "Helvetica-Bold"
 
 
 def utcnow() -> datetime:
@@ -442,18 +445,8 @@ def get_saved_protocol(db: Session, session_code: str, subject: Subject) -> Save
     return protocol
 
 
-def generate_protocol_report(db: Session, session_code: str, subject: Subject) -> bytes:
+def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes:
     """Generate a PDF report for a saved protocol and return it as bytes."""
-    protocol = _load_protocol(db, session_code)
-    if protocol is None:
-        raise AppError(
-            404,
-            "PROTOCOL_NOT_FOUND",
-            f"Сохранённый протокол для сеанса '{session_code}' не найден.",
-        )
-    if protocol.subject_id != subject.id:
-        raise AppError(403, "FORBIDDEN", "Нет доступа к чужому сеансу или протоколу.")
-
     buf = io.BytesIO()
     c = pdf_canvas.Canvas(buf, pagesize=A4)
     width, height = A4
@@ -481,14 +474,19 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
     y -= 10 * mm
 
     # Metadata
+    tested_at = ensure_utc(protocol.tested_at)
+    saved_at = ensure_utc(protocol.saved_at)
+    tested_at_str = f"{tested_at.strftime('%d.%m.%Y %H:%M')} UTC" if tested_at is not None else "—"
+    saved_at_str = f"{saved_at.strftime('%d.%m.%Y %H:%M')} UTC" if saved_at is not None else "—"
+
     section("Пациент и сессия")
     line(f"Испытуемый: {subject.display_name}")
     line(f"Код испытуемого: {subject.subject_code}")
     line(f"Код сессии: {protocol.session_code}")
     line(f"Код протокола: {protocol.protocol_code}")
-    line(f"Статус: {protocol.status}")
-    line(f"Завершён: {protocol.tested_at.strftime('%d.%m.%Y %H:%M')} UTC")
-    line(f"Сохранён: {protocol.saved_at.strftime('%d.%m.%Y %H:%M')} UTC")
+    line(f"Статус: {STATUS_LABELS.get(protocol.status, protocol.status)}")
+    line(f"Завершён: {tested_at_str}")
+    line(f"Сохранён: {saved_at_str}")
     y -= 3 * mm
 
     # Conditions
@@ -505,7 +503,10 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
 
     # Measurements table
     section("Измерения по таблицам")
-    measurements = protocol.measurements or []
+    sorted_measurements = sorted(
+        protocol.measurements or [],
+        key=lambda item: item.get("table_number", 0),
+    )
     c.setFont(_FONT_BOLD, 9)
     c.drawString(margin, y, "Таблица")
     c.drawString(margin + 30 * mm, y, "Время (с)")
@@ -515,7 +516,7 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
     c.line(margin, y, width - margin, y)
     y -= 4 * mm
     c.setFont(_FONT, 9)
-    for m in sorted(measurements, key=lambda x: x.get("table_number", 0)):
+    for m in sorted_measurements:
         duration_ms = m.get("duration_ms")
         duration_s = f"{duration_ms / 1000.0:.2f}" if duration_ms is not None else "—"
         c.drawString(margin, y, str(m.get("table_number", "—")))
@@ -529,29 +530,35 @@ def generate_protocol_report(db: Session, session_code: str, subject: Subject) -
 
     # Indices
     section("Психофизиологические индексы (ЭР, ВР, ПУ)")
-    indices = protocol.indices or {}
-    if indices.get("available"):
-        line(f"ЭР (Эффективность работы): {indices.get('er', '—')} с")
-        line(f"ВР (Врабатываемость): {indices.get('vr', '—')}")
-        line(f"ПУ (Психическая устойчивость): {indices.get('pu', '—')}")
+    indices = compute_indices(
+        [TableMeasurement.model_validate(item) for item in sorted_measurements]
+    )
+    if indices.available:
+        line(f"ЭР (Эффективность работы): {indices.er} с")
+        line(f"ВР (Врабатываемость): {indices.vr}")
+        line(f"ПУ (Психическая устойчивость): {indices.pu}")
     else:
-        line("Индексы недоступны: " + str(indices.get("reason", "недостаточно данных")))
+        line(f"Индексы недоступны: {indices.reason or 'недостаточно данных'}")
     y -= 5 * mm
 
-    # Chart
+    # Chart (keep section header and chart together; guard against bottom overflow)
+    if sorted_measurements and y < margin + 66 * mm:
+        c.showPage()
+        y = height - margin
     section("График времени по таблицам")
-    if measurements:
-        table_nums = [m.get("table_number", i + 1) for i, m in enumerate(measurements)]
-        durations = [m.get("duration_ms", 0) for m in measurements]
+    if sorted_measurements:
+        table_nums = [m.get("table_number", i + 1) for i, m in enumerate(sorted_measurements)]
+        durations = [m.get("duration_ms", 0) for m in sorted_measurements]
         fig_buf = io.BytesIO()
-        plt.figure(figsize=(6.5, 2.5))
-        plt.bar([str(t) for t in table_nums], [d / 1000.0 for d in durations], color="#4a90e2")
-        plt.xlabel("Таблица")
-        plt.ylabel("Время (с)")
-        plt.title("Время прохождения по таблицам")
-        plt.tight_layout()
-        plt.savefig(fig_buf, format="png", dpi=150)
-        plt.close()
+        fig = Figure(figsize=(6.5, 2.5))
+        FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        ax.bar([str(t) for t in table_nums], [d / 1000.0 for d in durations], color="#4a90e2")
+        ax.set_xlabel("Таблица")
+        ax.set_ylabel("Время (с)")
+        ax.set_title("Время прохождения по таблицам")
+        fig.tight_layout()
+        fig.savefig(fig_buf, format="png", dpi=150)
         fig_buf.seek(0)
         img = ImageReader(fig_buf)
         c.drawImage(img, margin, y - 45 * mm, width=170 * mm, height=45 * mm)

@@ -27,19 +27,32 @@ export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = typeof fn === 'function' ? fn : null
 }
 
+function createNetworkError(err) {
+  return new ApiError(
+    'Не удалось подключиться к серверу. Проверьте, что backend запущен и доступен.',
+    {
+      status: 0,
+      code: 'NETWORK_ERROR',
+      details: err,
+    },
+  )
+}
+
 /**
- * Performs an HTTP request against the `/api` backend and parses JSON responses.
+ * Performs an HTTP request against the `/api` backend with shared auth-version
+ * tracking, 401 handling, and network error normalization.
  *
- * @template T
  * @param {string} path
  * @param {RequestInit & { json?: unknown }} [options]
- * @returns {Promise<T>}
+ * @returns {Promise<Response>}
  */
-async function request(path, options = {}) {
+async function fetchWithAuth(path, options = {}) {
   const requestAuthVersion = authVersion
   const { json, headers: customHeaders, ...fetchOptions } = options
   const headers = new Headers(customHeaders || {})
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json')
+  }
 
   if (json !== undefined) {
     headers.set('Content-Type', 'application/json')
@@ -47,33 +60,52 @@ async function request(path, options = {}) {
   }
 
   let response
-  let rawText
   try {
     response = await fetch(path, {
       credentials: 'same-origin',
       ...fetchOptions,
       headers,
     })
-    if (
-      response.status === 401 &&
-      requestAuthVersion === authVersion &&
-      path !== '/api/auth/login' &&
-      path !== '/api/auth/me' &&
-      unauthorizedHandler
-    ) {
-      authVersion += 1
-      unauthorizedHandler()
-    }
+  } catch (err) {
+    throw createNetworkError(err)
+  }
+
+  if (
+    response.status === 401 &&
+    requestAuthVersion === authVersion &&
+    path !== '/api/auth/login' &&
+    path !== '/api/auth/me' &&
+    unauthorizedHandler
+  ) {
+    authVersion += 1
+    unauthorizedHandler()
+  }
+
+  return response
+}
+
+/**
+ * Performs an HTTP request against the `/api` backend and parses JSON responses
+ * (or returns the raw `Response` on 2xx when `responseType: 'response'`).
+ *
+ * @template T
+ * @param {string} path
+ * @param {RequestInit & { json?: unknown, responseType?: 'json' | 'response' }} [options]
+ * @returns {Promise<T>}
+ */
+async function request(path, options = {}) {
+  const { responseType = 'json', ...fetchOptions } = options
+  const response = await fetchWithAuth(path, fetchOptions)
+
+  if (responseType === 'response' && response.ok) {
+    return response
+  }
+
+  let rawText
+  try {
     rawText = await response.text()
   } catch (err) {
-    throw new ApiError(
-      'Не удалось подключиться к серверу. Проверьте, что backend запущен и доступен.',
-      {
-        status: 0,
-        code: 'NETWORK_ERROR',
-        details: err,
-      },
-    )
+    throw createNetworkError(err)
   }
 
   let data = null
@@ -363,9 +395,10 @@ export function getProtocolReport(sessionCode, isAdmin = false) {
   const path = isAdmin
     ? `/api/admin/protocols/${encodeURIComponent(sessionCode)}/report`
     : `/api/protocols/${encodeURIComponent(sessionCode)}/report`
-  return fetch(path, {
-    credentials: 'same-origin',
+  return request(path, {
+    method: 'GET',
     headers: { Accept: 'application/pdf' },
+    responseType: 'response',
   })
 }
 

@@ -12,6 +12,9 @@ describe('format utilities', () => {
     expect(formatSeconds(-50)).toBe('0.00 с')
     expect(formatSeconds(null)).toBe('—')
     expect(formatSeconds(Number.NaN)).toBe('—')
+    expect(formatSeconds(NaN)).toBe('—')
+    expect(formatSeconds(Infinity)).toBe('—')
+    expect(formatSeconds(-Infinity)).toBe('—')
   })
 
   it('formats valid ISO datetime strings and returns em-dash for invalid values', () => {
