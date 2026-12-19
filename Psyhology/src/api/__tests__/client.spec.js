@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { ApiError, getMe, getProtocols, login, recordTable, setUnauthorizedHandler } from '@/api/client'
+import { ApiError, getMe, getProtocols, getProtocolReport, login, recordTable, setUnauthorizedHandler } from '@/api/client'
 
 afterEach(() => {
   setUnauthorizedHandler(null)
@@ -56,4 +56,20 @@ it('ignores a delayed 401 from the previous login', async () => {
   resolveOld(new Response('{}', { status: 401 }))
   await expect(oldRequest).rejects.toMatchObject({ status: 401 })
   expect(unauthorized).not.toHaveBeenCalled()
+})
+
+it('getProtocolReport calls fetch with report endpoint and pdf accept header', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(''))
+  vi.stubGlobal('fetch', fetch)
+  await getProtocolReport('SCH-test123')
+  expect(fetch).toHaveBeenLastCalledWith('/api/protocols/SCH-test123/report', expect.objectContaining({
+    credentials: 'same-origin',
+    headers: { Accept: 'application/pdf' },
+  }))
+
+  await getProtocolReport('SCH-test123', true)
+  expect(fetch).toHaveBeenLastCalledWith('/api/admin/protocols/SCH-test123/report', expect.objectContaining({
+    credentials: 'same-origin',
+    headers: { Accept: 'application/pdf' },
+  }))
 })

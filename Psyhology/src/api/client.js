@@ -353,3 +353,19 @@ export function getAdminProtocolsSummary({
   })
 }
 
+/**
+ * Fetches a protocol PDF report for download.
+ * @param {string} sessionCode
+ * @param {boolean} [isAdmin=false]
+ * @returns {Promise<Response>} HTTP response with application/pdf body
+ */
+export function getProtocolReport(sessionCode, isAdmin = false) {
+  const path = isAdmin
+    ? `/api/admin/protocols/${encodeURIComponent(sessionCode)}/report`
+    : `/api/protocols/${encodeURIComponent(sessionCode)}/report`
+  return fetch(path, {
+    credentials: 'same-origin',
+    headers: { Accept: 'application/pdf' },
+  })
+}
+
