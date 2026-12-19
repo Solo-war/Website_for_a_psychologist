@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { getProtocol, getProtocols } from '@/api/client'
+import { getProtocol, getProtocols, getProtocolReport } from '@/api/client'
 import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
 import { formatDateTime, formatSeconds } from '@/utils/format'
@@ -67,6 +67,24 @@ function closeProtocolDetail() {
   detailError.value = ''
 }
 
+async function downloadReport() {
+  if (!selectedProtocol.value) return
+  detailError.value = ''
+  try {
+    const response = await getProtocolReport(selectedProtocol.value.session_code, false)
+    if (!response.ok) throw new Error('Не удалось получить отчёт')
+    const blob = await response.blob()
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `report_${selectedProtocol.value.protocol_code}.pdf`
+    a.click()
+    window.URL.revokeObjectURL(url)
+  } catch (err) {
+    detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+  }
+}
+
 onMounted(() => {
   loadProtocols()
 })
@@ -94,6 +112,14 @@ defineExpose({
               @click="closeProtocolDetail"
             >
               ← Назад к списку
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              data-testid="report-btn"
+              @click="downloadReport"
+            >
+              Сформировать отчёт
             </button>
             <span class="badge badge-completed">
               {{ selectedProtocol.status_label || 'Завершён' }}
