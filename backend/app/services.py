@@ -3,14 +3,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.errors import AppError
 from app.models import SavedProtocol, SessionTableMeasurement, Subject, TestSession
 from app.schemas import (
     INCOMPLETE_SERIES_INDICES_REASON,
+    MAX_DB_INTEGER,
     ZERO_DURATION_INDICES_REASON,
     AbortSessionRequest,
     IndicesBlock,
@@ -55,7 +56,7 @@ def compute_measurements_summary(
 def compute_indices(measurements: list[TableMeasurement]) -> IndicesBlock:
     """Compute classic Schulte ER, VR, PU indices from a completed 5-table series."""
     by_table = {item.table_number: item for item in measurements}
-    if set(by_table.keys()) != {1, 2, 3, 4, 5}:
+    if len(measurements) != 5 or set(by_table.keys()) != {1, 2, 3, 4, 5}:
         return IndicesBlock(
             available=False,
             er=None,
@@ -83,17 +84,6 @@ def compute_indices(measurements: list[TableMeasurement]) -> IndicesBlock:
         pu=round(t_sec[3] / er_raw, 2),
         reason=None,
     )
-
-
-def resolve_protocol_indices(
-    protocol: SavedProtocol,
-    measurements: list[TableMeasurement],
-) -> IndicesBlock:
-    """Validate stored protocol indices and backfill on read if legacy row lacks them."""
-    indices = IndicesBlock.model_validate(protocol.indices)
-    if not indices.available and len(measurements) == 5 and protocol.total_duration_ms > 0:
-        return compute_indices(measurements)
-    return indices
 
 
 def _load_session(
@@ -172,6 +162,20 @@ def record_session_table(
             f"Сеанс '{session_code}' не найден.",
         )
     _ensure_session_owner(session, subject)
+
+    # Reload measurements after acquiring the session lock to see concurrent commits.
+    db.expire(session, ["measurements"])
+    measurements = session.measurements
+    latest = measurements[-1] if measurements else None
+    if (
+        session.status in ("in_progress", "completed")
+        and latest is not None
+        and latest.table_number == payload.table_number
+        and latest.duration_ms == payload.duration_ms
+        and latest.errors_count == payload.errors_count
+    ):
+        return session
+
     if session.status != "in_progress":
         raise AppError(
             409,
@@ -179,22 +183,22 @@ def record_session_table(
             "Нельзя зафиксировать таблицу: сеанс уже завершён или прерван.",
         )
 
-    # Query measurements in a separate statement after acquiring the row lock so
-    # PostgreSQL READ COMMITTED sees measurements committed before lock release.
-    recorded_count = (
-        db.scalar(
-            select(func.count(SessionTableMeasurement.id)).where(
-                SessionTableMeasurement.session_id == session.id
-            )
-        )
-        or 0
-    )
-    expected_table_number = recorded_count + 1
+    expected_table_number = len(measurements) + 1
     if expected_table_number > 5 or payload.table_number != expected_table_number:
         raise AppError(
             409,
             "INVALID_TABLE_SEQUENCE",
             f"Нарушена последовательность таблиц: ожидается таблица № {expected_table_number}, получена № {payload.table_number}.",
+        )
+
+    if (
+        sum(item.duration_ms for item in measurements) + payload.duration_ms > MAX_DB_INTEGER
+        or sum(item.errors_count for item in measurements) + payload.errors_count > MAX_DB_INTEGER
+    ):
+        raise AppError(
+            422,
+            "VALIDATION_ERROR",
+            "Суммарное время или число ошибок превышает допустимый диапазон.",
         )
 
     now = utcnow()
@@ -242,6 +246,14 @@ def abort_test_session(
             f"Сеанс '{session_code}' не найден.",
         )
     _ensure_session_owner(session, subject)
+    requested_table = payload.current_table_number if payload is not None else None
+    if (
+        session.status == "aborted"
+        and requested_table is not None
+        and requested_table == session.aborted_at_table_number
+    ):
+        return session
+
     if session.status != "in_progress":
         raise AppError(
             409,
@@ -249,11 +261,18 @@ def abort_test_session(
             "Нельзя прервать сеанс: он уже завершён или прерван.",
         )
 
+    db.expire(session, ["measurements"])
+    expected_table = len(session.measurements) + 1
+    if expected_table > 5 or (requested_table is not None and requested_table != expected_table):
+        raise AppError(
+            409,
+            "INVALID_TABLE_SEQUENCE",
+            f"Прерывание доступно на таблице № {expected_table}.",
+        )
+
     session.status = "aborted"
     session.finished_at = utcnow()
-    session.aborted_at_table_number = (
-        payload.current_table_number if payload is not None else None
-    )
+    session.aborted_at_table_number = expected_table
     db.commit()
 
     db.expire_all()
@@ -344,19 +363,28 @@ def query_subject_protocols(
     offset: int = 0,
 ) -> tuple[list[SavedProtocol], int]:
     """Return paginated saved protocols and total count for a subject_id ordered newest-first."""
-    total = db.scalar(
-        select(func.count(SavedProtocol.id)).where(SavedProtocol.subject_id == subject_id)
+    # Count and page must use the same snapshot, including an empty page.
+    total = (
+        select(func.count(SavedProtocol.id).label("total"))
+        .where(SavedProtocol.subject_id == subject_id)
+        .subquery()
     )
-    protocols = list(
-        db.scalars(
-            select(SavedProtocol)
-            .where(SavedProtocol.subject_id == subject_id)
-            .order_by(SavedProtocol.saved_at.desc(), SavedProtocol.id.desc())
-            .limit(limit)
-            .offset(offset)
-        ).all()
+    page = aliased(
+        SavedProtocol,
+        select(SavedProtocol)
+        .where(SavedProtocol.subject_id == subject_id)
+        .order_by(SavedProtocol.saved_at.desc(), SavedProtocol.id.desc())
+        .limit(limit)
+        .offset(offset)
+        .subquery(),
     )
-    return protocols, int(total or 0)
+    rows = db.execute(
+        select(page, total.c.total)
+        .select_from(total)
+        .outerjoin(page, true())
+        .order_by(page.saved_at.desc(), page.id.desc())
+    ).all()
+    return [protocol for protocol, _ in rows if protocol is not None], rows[0][1]
 
 
 def list_subject_protocols(

@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { getProtocol, getProtocols } from '@/api/client'
+import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
@@ -17,19 +18,25 @@ const isLoadingList = ref(false)
 const listError = ref('')
 const items = ref([])
 const historySubject = ref(null)
+const PAGE_LIMIT = 50
+const offset = ref(0)
+const total = ref(0)
 
 const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
 const detailError = ref('')
 const loadingSessionCode = ref('')
 
-async function loadProtocols() {
+async function loadProtocols(pageOffset = offset.value) {
+  if (isLoadingList.value) return
+  offset.value = pageOffset
   isLoadingList.value = true
   listError.value = ''
 
   try {
-    const data = await getProtocols()
+    const data = await getProtocols({ limit: PAGE_LIMIT, offset: offset.value })
     items.value = Array.isArray(data?.items) ? data.items : []
+    total.value = data.total
     historySubject.value = data?.subject || props.subject
   } catch (err) {
     listError.value = err?.message || 'Не удалось загрузить историю тестирований.'
@@ -144,7 +151,7 @@ defineExpose({
           class="btn btn-secondary"
           data-testid="history-refresh-btn"
           :disabled="isLoadingList"
-          @click="loadProtocols"
+          @click="loadProtocols()"
         >
           {{ isLoadingList ? 'Загрузка…' : 'Обновить' }}
         </button>
@@ -175,7 +182,7 @@ defineExpose({
           type="button"
           class="btn btn-secondary"
           data-testid="history-retry-btn"
-          @click="loadProtocols"
+          @click="loadProtocols()"
         >
           Повторить
         </button>
@@ -233,6 +240,14 @@ defineExpose({
           </div>
         </button>
       </div>
+      <ProtocolPagination
+        v-if="!isLoadingList && !listError"
+        :offset="offset"
+        :limit="PAGE_LIMIT"
+        :total="total"
+        :disabled="isLoadingDetail"
+        @change="loadProtocols"
+      />
     </section>
   </div>
 </template>

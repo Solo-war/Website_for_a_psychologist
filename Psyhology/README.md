@@ -1,6 +1,6 @@
-# Psyhology
+# Таблицы Шульте — frontend
 
-This template should help get you started developing with Vue 3 in Vite.
+Клиент Vue 3 + Vite. В режиме разработки Vite проксирует запросы `/api` на `http://localhost:8000`. В Docker статическая сборка раздаётся Nginx, который передаёт запросы `/api/` сервису `backend` и обновляет его адрес через Docker DNS при пересоздании контейнера. Контракт API описан в [документации проекта](../docs/mvp-contract.md).
 
 ## Recommended IDE Setup
 
@@ -22,7 +22,7 @@ See [Vite Configuration Reference](https://vite.dev/config/).
 ## Project Setup
 
 ```sh
-npm install
+npm ci
 ```
 
 ### Compile and Hot-Reload for Development
@@ -35,4 +35,10 @@ npm run dev
 
 ```sh
 npm run build
+```
+
+### Тесты
+
+```sh
+npm test
 ```

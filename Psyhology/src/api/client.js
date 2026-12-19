@@ -16,12 +16,14 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler = null
+let authVersion = 0
 
 /**
  * Registers a callback invoked when any authenticated API call returns HTTP 401.
  * @param {(() => void) | null} fn
  */
 export function setUnauthorizedHandler(fn) {
+  authVersion += 1
   unauthorizedHandler = typeof fn === 'function' ? fn : null
 }
 
@@ -34,6 +36,7 @@ export function setUnauthorizedHandler(fn) {
  * @returns {Promise<T>}
  */
 async function request(path, options = {}) {
+  const requestAuthVersion = authVersion
   const { json, headers: customHeaders, ...fetchOptions } = options
   const headers = new Headers(customHeaders || {})
   headers.set('Accept', 'application/json')
@@ -44,12 +47,24 @@ async function request(path, options = {}) {
   }
 
   let response
+  let rawText
   try {
     response = await fetch(path, {
       credentials: 'same-origin',
       ...fetchOptions,
       headers,
     })
+    if (
+      response.status === 401 &&
+      requestAuthVersion === authVersion &&
+      path !== '/api/auth/login' &&
+      path !== '/api/auth/me' &&
+      unauthorizedHandler
+    ) {
+      authVersion += 1
+      unauthorizedHandler()
+    }
+    rawText = await response.text()
   } catch (err) {
     throw new ApiError(
       'Не удалось подключиться к серверу. Проверьте, что backend запущен и доступен.',
@@ -61,7 +76,6 @@ async function request(path, options = {}) {
     )
   }
 
-  const rawText = await response.text()
   let data = null
 
   if (rawText) {
@@ -87,15 +101,6 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    if (
-      response.status === 401 &&
-      path !== '/api/auth/login' &&
-      path !== '/api/auth/me' &&
-      unauthorizedHandler
-    ) {
-      unauthorizedHandler()
-    }
-
     const errorMessage =
       data?.error?.message ||
       data?.detail ||
@@ -110,6 +115,7 @@ async function request(path, options = {}) {
     })
   }
 
+  if (path === '/api/auth/login' || path === '/api/auth/logout') authVersion += 1
   return data
 }
 
@@ -127,6 +133,7 @@ export function getHealth() {
  * @param {string} password
  */
 export function login(username, password) {
+  authVersion += 1
   return request('/api/auth/login', {
     method: 'POST',
     json: { username, password },
@@ -137,6 +144,7 @@ export function login(username, password) {
  * Logs out the current user and clears session cookie.
  */
 export function logout() {
+  authVersion += 1
   return request('/api/auth/logout', { method: 'POST' })
 }
 

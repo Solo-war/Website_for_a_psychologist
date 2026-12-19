@@ -30,6 +30,7 @@ const isLoading = ref(false)
 const listError = ref('')
 const searchQuery = ref('')
 const includeArchived = ref(true)
+let listRequestId = 0
 
 const showCreateForm = ref(false)
 const createDisplayName = ref('')
@@ -56,6 +57,7 @@ const archivingCode = ref('')
 const actionError = ref('')
 
 async function loadPatients() {
+  const requestId = ++listRequestId
   isLoading.value = true
   listError.value = ''
 
@@ -64,11 +66,13 @@ async function loadPatients() {
       includeArchived: includeArchived.value,
       search: searchQuery.value,
     })
-    patients.value = Array.isArray(res?.items) ? res.items : []
+    if (requestId === listRequestId) patients.value = Array.isArray(res?.items) ? res.items : []
   } catch (err) {
-    listError.value = err?.message || 'Не удалось загрузить список пациентов.'
+    if (requestId === listRequestId) {
+      listError.value = err?.message || 'Не удалось загрузить список пациентов.'
+    }
   } finally {
-    isLoading.value = false
+    if (requestId === listRequestId) isLoading.value = false
   }
 }
 
@@ -124,7 +128,7 @@ async function handleCreatePatient() {
     createUsername.value = ''
     createPassword.value = ''
     showCreateForm.value = false
-    patients.value = [created, ...patients.value.filter((p) => p.subject_code !== created.subject_code)]
+    await loadPatients()
   } catch (err) {
     createError.value = err?.message || 'Не удалось создать учётную запись пациента.'
   } finally {
@@ -158,11 +162,9 @@ async function handleUpdatePatient(patient) {
     if (patient.username !== null) {
       payload.username = editUsername.value
     }
-    const updated = await updateAdminPatient(patient.subject_code, payload)
-    patients.value = patients.value.map((p) =>
-      p.subject_code === updated.subject_code ? updated : p,
-    )
+    await updateAdminPatient(patient.subject_code, payload)
     editingCode.value = ''
+    await loadPatients()
   } catch (err) {
     editError.value = err?.message || 'Не удалось обновить данные пациента.'
   } finally {
@@ -214,14 +216,8 @@ async function handleToggleArchive(patient) {
   actionError.value = ''
 
   try {
-    const updated = await setAdminPatientArchived(patient.subject_code, !patient.is_archived)
-    if (!includeArchived.value && updated.is_archived) {
-      patients.value = patients.value.filter((p) => p.subject_code !== updated.subject_code)
-    } else {
-      patients.value = patients.value.map((p) =>
-        p.subject_code === updated.subject_code ? updated : p,
-      )
-    }
+    await setAdminPatientArchived(patient.subject_code, !patient.is_archived)
+    await loadPatients()
   } catch (err) {
     actionError.value = err?.message || 'Не удалось изменить статус архивации.'
   } finally {

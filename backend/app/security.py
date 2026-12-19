@@ -42,13 +42,15 @@ def verify_password(password: str, password_hash: str) -> bool:
         expected = bytes.fromhex(expected_hex)
     except ValueError:
         return False
+    if len(salt) != 16 or len(expected) != _SCRYPT_DKLEN:
+        return False
     derived = hashlib.scrypt(
         password.encode("utf-8"),
         salt=salt,
         n=_SCRYPT_N,
         r=_SCRYPT_R,
         p=_SCRYPT_P,
-        dklen=len(expected),
+        dklen=_SCRYPT_DKLEN,
     )
     return hmac.compare_digest(derived, expected)
 

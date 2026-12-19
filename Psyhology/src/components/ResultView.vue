@@ -20,13 +20,13 @@ const savedProtocol = ref(null)
 const isSaved = ref(Boolean(props.session?.is_saved))
 
 watch(
-  () => props.session,
-  (nextSession) => {
+  () => props.session.session_code,
+  () => {
     isSaving.value = false
     saveError.value = ''
     saveMessage.value = ''
     savedProtocol.value = null
-    isSaved.value = Boolean(nextSession?.is_saved)
+    isSaved.value = Boolean(props.session?.is_saved)
   },
 )
 
@@ -48,7 +48,7 @@ async function handleSave() {
     isSaved.value = true
     savedProtocol.value = response?.protocol || null
     saveMessage.value = response?.message || 'Результат сохранён'
-    emit('session-saved')
+    emit('session-saved', props.session.session_code)
   } catch (err) {
     saveError.value = err?.message || 'Не удалось сохранить результат в историю.'
   } finally {
@@ -76,7 +76,7 @@ async function handleSave() {
         </div>
         <h2 class="result-heading">Результаты тестирования</h2>
         <p class="result-meta">
-          Испытуемый: <strong>{{ session.subject?.display_name || 'Демонстрационный испытуемый' }}</strong>
+          Испытуемый: <strong>{{ session.subject?.display_name || 'Пациент' }}</strong>
           · Дата: <span class="tabular-nums">{{ testedAtFormatted }}</span>
         </p>
       </div>
@@ -86,6 +86,7 @@ async function handleSave() {
           type="button"
           class="btn btn-secondary"
           data-testid="new-test-btn"
+          :disabled="isSaving"
           @click="emit('restart')"
         >
           Пройти новый тест

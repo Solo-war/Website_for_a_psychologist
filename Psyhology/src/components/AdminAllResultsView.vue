@@ -5,12 +5,15 @@ import {
   getAdminProtocolsSummary,
   listAdminPatients,
 } from '@/api/client'
+import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
 const PAGE_LIMIT = 50
 
 const patients = ref([])
+const patientsError = ref('')
+const isLoadingPatients = ref(false)
 const subjectCode = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
@@ -21,6 +24,7 @@ const isLoading = ref(false)
 const loadError = ref('')
 const dateRangeError = ref('')
 const summary = ref(null)
+let summaryRequestId = 0
 
 const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
@@ -74,17 +78,29 @@ function formatFloat(value, suffix = '') {
 }
 
 async function loadPatientsForFilter() {
+  if (isLoadingPatients.value) return
+  isLoadingPatients.value = true
+  patientsError.value = ''
   try {
     const res = await listAdminPatients({ includeArchived: true })
     patients.value = Array.isArray(res?.items) ? res.items : []
-  } catch {
-    // Non-blocking: summary list still works even if dropdown failed to populate.
+  } catch (err) {
+    patientsError.value = err?.message || 'Не удалось загрузить список пациентов.'
+  } finally {
+    isLoadingPatients.value = false
   }
 }
 
 async function loadSummary(resetOffset = false) {
+  const requestId = ++summaryRequestId
+  isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  detailError.value = ''
+  summary.value = null
+  loadError.value = ''
   if (dateFrom.value && dateTo.value && dateFrom.value > dateTo.value) {
     dateRangeError.value = 'Дата начала периода не может быть позже даты окончания.'
+    isLoading.value = false
     return
   }
 
@@ -94,10 +110,8 @@ async function loadSummary(resetOffset = false) {
   }
 
   isLoading.value = true
-  loadError.value = ''
-
   try {
-    summary.value = await getAdminProtocolsSummary({
+    const data = await getAdminProtocolsSummary({
       subjectCode: subjectCode.value,
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
@@ -105,11 +119,13 @@ async function loadSummary(resetOffset = false) {
       limit: PAGE_LIMIT,
       offset: offset.value,
     })
+    if (requestId === summaryRequestId) summary.value = data
   } catch (err) {
-    summary.value = null
-    loadError.value = err?.message || 'Не удалось загрузить сводку результатов.'
+    if (requestId === summaryRequestId) {
+      loadError.value = err?.message || 'Не удалось загрузить сводку результатов.'
+    }
   } finally {
-    isLoading.value = false
+    if (requestId === summaryRequestId) isLoading.value = false
   }
 }
 
@@ -144,31 +160,30 @@ function resetFilters() {
   loadSummary(true)
 }
 
-function prevPage() {
-  if (offset.value <= 0) return
-  offset.value = Math.max(0, offset.value - PAGE_LIMIT)
-  loadSummary(false)
-}
-
-function nextPage() {
-  if (offset.value + PAGE_LIMIT >= total.value) return
-  offset.value += PAGE_LIMIT
+function changePage(pageOffset) {
+  offset.value = pageOffset
   loadSummary(false)
 }
 
 async function openProtocol(sessionCode) {
   if (isLoadingDetail.value) return
+  const requestId = summaryRequestId
   isLoadingDetail.value = true
   loadingSessionCode.value = sessionCode
   detailError.value = ''
 
   try {
-    selectedProtocol.value = await getAdminProtocol(sessionCode)
+    const protocol = await getAdminProtocol(sessionCode)
+    if (requestId === summaryRequestId) selectedProtocol.value = protocol
   } catch (err) {
-    detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+    if (requestId === summaryRequestId) {
+      detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+    }
   } finally {
-    isLoadingDetail.value = false
-    loadingSessionCode.value = ''
+    if (requestId === summaryRequestId) {
+      isLoadingDetail.value = false
+      loadingSessionCode.value = ''
+    }
   }
 }
 
@@ -244,6 +259,22 @@ onMounted(() => {
           </button>
         </div>
 
+        <div
+          v-if="patientsError"
+          class="alert alert-error"
+          role="alert"
+          data-testid="summary-patients-error"
+        >
+          <span>{{ patientsError }}</span>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-testid="summary-patients-retry"
+            @click="loadPatientsForFilter"
+          >
+            Повторить загрузку пациентов
+          </button>
+        </div>
         <div class="filters-grid">
           <div class="filter-field">
             <label class="field-label" for="summary-patient-select">Пациент</label>
@@ -252,6 +283,7 @@ onMounted(() => {
               v-model="subjectCode"
               class="filter-input"
               data-testid="summary-patient-filter"
+              :disabled="isLoadingPatients"
               @change="handlePatientFilterChange"
             >
               <option value="">Все пациенты</option>
@@ -262,7 +294,7 @@ onMounted(() => {
           </div>
 
           <div class="filter-field">
-            <label class="field-label" for="summary-date-from">Дата с</label>
+            <label class="field-label" for="summary-date-from">Дата с (UTC)</label>
             <input
               id="summary-date-from"
               v-model="dateFrom"
@@ -274,7 +306,7 @@ onMounted(() => {
           </div>
 
           <div class="filter-field">
-            <label class="field-label" for="summary-date-to">Дата по</label>
+            <label class="field-label" for="summary-date-to">Дата по (UTC)</label>
             <input
               id="summary-date-to"
               v-model="dateTo"
@@ -350,7 +382,7 @@ onMounted(() => {
             <table class="summary-table" data-testid="admin-summary-table">
               <thead>
                 <tr>
-                  <th>Дата</th>
+                  <th>Дата (UTC)</th>
                   <th>Пациент</th>
                   <th>T₁</th>
                   <th>T₂</th>
@@ -367,7 +399,7 @@ onMounted(() => {
               </thead>
               <tbody>
                 <tr v-for="row in items" :key="row.protocol_code">
-                  <td class="tabular-nums date-cell">{{ formatDateTime(row.tested_at) }}</td>
+                  <td class="tabular-nums date-cell">{{ formatDateTime(row.tested_at, 'UTC') }}</td>
                   <td>
                     <div class="patient-cell">
                       <strong>{{ row.display_name }}</strong>
@@ -403,29 +435,13 @@ onMounted(() => {
             </table>
           </div>
 
-          <div v-if="total > PAGE_LIMIT" class="pagination-row">
-            <span class="pagination-info tabular-nums">
-              Показано {{ offset + 1 }}–{{ Math.min(offset + items.length, total) }} из {{ total }}
-            </span>
-            <div class="pagination-buttons">
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="offset === 0 || isLoading"
-                @click="prevPage"
-              >
-                Назад
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="offset + PAGE_LIMIT >= total || isLoading"
-                @click="nextPage"
-              >
-                Вперёд
-              </button>
-            </div>
-          </div>
+          <ProtocolPagination
+            :offset="offset"
+            :limit="PAGE_LIMIT"
+            :total="total"
+            :disabled="isLoadingDetail"
+            @change="changePage"
+          />
         </template>
       </section>
     </template>
@@ -603,24 +619,6 @@ onMounted(() => {
   background-color: var(--bg-page);
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
-}
-
-.pagination-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.pagination-info {
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-}
-
-.pagination-buttons {
-  display: flex;
-  gap: 0.5rem;
 }
 
 .detail-header {

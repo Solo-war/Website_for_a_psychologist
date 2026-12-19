@@ -9,7 +9,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-schulte} -d ${POSTGRES_DB:-schulte}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -24,7 +24,9 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-schulte}:${POSTGRES_PASSWORD:-schulte}@db:5432/${POSTGRES_DB:-schulte}
+      POSTGRES_USER: ${POSTGRES_USER:-schulte}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-schulte}
+      POSTGRES_DB: ${POSTGRES_DB:-schulte}
       CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}

@@ -15,10 +15,6 @@ from app.security import hash_password, normalize_username, verify_password
 
 logger = logging.getLogger(__name__)
 
-DEMO_SUBJECT_CODE = "demo-subject"
-DEMO_SUBJECT_NAME = "Демонстрационный испытуемый"
-
-
 class Base(DeclarativeBase):
     """Base declarative class for SQLAlchemy ORM models."""
 
@@ -95,6 +91,7 @@ def sync_admin_user(db: Session):
         admin.is_active = True
 
     if credentials_changed:
+        db.flush()
         db.execute(delete(AuthSession).where(AuthSession.user_id == admin.id))
 
     db.commit()

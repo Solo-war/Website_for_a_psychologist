@@ -420,9 +420,80 @@ def test_state_mutations_request_row_lock(
 def test_abort_records_current_table_number(client: TestClient) -> None:
     _create_and_login_patient(client)
     code = client.post("/api/sessions").json()["session_code"]
+    wrong = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
+    assert wrong.status_code == 409
+    assert client.get(f"/api/sessions/{code}").json()["status"] == "in_progress"
+    for number in (1, 2):
+        assert client.post(
+            f"/api/sessions/{code}/tables",
+            json={"table_number": number, "duration_ms": 1000},
+        ).status_code == 200
     resp = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
     assert resp.status_code == 200
     assert resp.json()["aborted_at_table_number"] == 3
+    retry = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
+    assert retry.status_code == 200
+    assert retry.json() == resp.json()
+
+
+def test_retry_committed_measurement_does_not_duplicate_or_change_result(client: TestClient) -> None:
+    _create_and_login_patient(client)
+    code = client.post("/api/sessions").json()["session_code"]
+    for number in range(1, 6):
+        payload = {"table_number": number, "duration_ms": 1000 + number, "errors_count": 1}
+        recorded = client.post(f"/api/sessions/{code}/tables", json=payload)
+        assert recorded.status_code == 200
+        retry = client.post(f"/api/sessions/{code}/tables", json=payload)
+        assert retry.status_code == 200
+        assert retry.json() == recorded.json()
+    assert retry.json()["status"] == "completed"
+    assert retry.json()["total_errors"] == 5
+    assert client.post("/api/protocols", json={"session_code": code}).status_code == 201
+
+
+def test_concurrent_measurement_retries_on_postgresql(client: TestClient) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    if db_module.engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL row locks")
+
+    _create_and_login_patient(client)
+    code = client.post("/api/sessions").json()["session_code"]
+    barrier = Barrier(2, timeout=5)
+
+    def submit(_):
+        barrier.wait()
+        return client.post(
+            f"/api/sessions/{code}/tables",
+            json={"table_number": 1, "duration_ms": 1250, "errors_count": 1},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(submit, range(2)))
+    assert [response.status_code for response in responses] == [200, 200]
+    state = client.get(f"/api/sessions/{code}").json()
+    assert state["measurements"] == [{"table_number": 1, "duration_ms": 1250, "errors_count": 1}]
+    assert state["total_duration_ms"] == 1250
+
+
+def test_measurement_limits_keep_session_totals_storable(client: TestClient) -> None:
+    _create_and_login_patient(client)
+    code = client.post("/api/sessions").json()["session_code"]
+    url = f"/api/sessions/{code}/tables"
+    maximum = 2**31 - 1
+    assert client.post(url, json={"table_number": 1, "duration_ms": maximum + 1}).status_code == 422
+    assert client.post(
+        url, json={"table_number": 1, "duration_ms": maximum, "errors_count": maximum}
+    ).status_code == 200
+    for invalid in ({"duration_ms": 1}, {"duration_ms": 0, "errors_count": 1}):
+        assert client.post(url, json={"table_number": 2, **invalid}).status_code == 422
+    for number in range(2, 6):
+        assert client.post(url, json={"table_number": number, "duration_ms": 0}).status_code == 200
+    saved = client.post("/api/protocols", json={"session_code": code})
+    assert saved.status_code == 201
+    assert saved.json()["protocol"]["total_duration_ms"] == maximum
+    assert saved.json()["protocol"]["total_errors"] == maximum
 
 
 def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
@@ -439,6 +510,63 @@ def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
     assert body["limit"] == 2
     assert body["offset"] == 1
     assert len(body["items"]) == 2
+    empty_page = client.get("/api/protocols?limit=2&offset=8").json()
+    assert empty_page["total"] == 3
+    assert empty_page["items"] == []
+
+
+def test_protocol_pagination_rejects_offset_outside_database_range(client: TestClient) -> None:
+    subject = _create_and_login_patient(client)
+    invalid_offset = 2**63
+    result = client.get(f"/api/protocols?offset={invalid_offset}")
+    assert result.status_code == 422
+    _login(client, settings.ADMIN_USERNAME, settings.ADMIN_PASSWORD)
+    for path in (f"/api/admin/patients/{subject.subject_code}/protocols", "/api/admin/protocols/summary"):
+        assert client.get(path, params={"offset": invalid_offset}).status_code == 422
+
+
+def test_postgresql_fixture_uses_private_schema(client: TestClient) -> None:
+    from sqlalchemy import text
+
+    if db_module.engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL schemas")
+    with db_module.SessionLocal() as db:
+        assert db.scalar(text("SELECT current_schema()")).startswith("test_")
+        assert "public" not in db.scalar(text("SELECT current_schemas(false)"))
+    assert client.get("/api/health").status_code == 200
+
+
+def test_protocol_list_count_and_page_share_one_postgresql_snapshot(client: TestClient) -> None:
+    from sqlalchemy import event
+    from app.services import query_subject_protocols, save_session_protocol
+
+    if db_module.engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL READ COMMITTED")
+
+    subject = _create_and_login_patient(client)
+    session_code = client.post("/api/sessions").json()["session_code"]
+    _complete_all_tables(client, session_code)
+    saved_during_read = False
+
+    with db_module.SessionLocal() as reader:
+        def save_between_statements(_conn, _cursor, statement, _params, _context, _executemany):
+            nonlocal saved_during_read
+            if not saved_during_read and "saved_protocols" in statement.lower():
+                saved_during_read = True
+                with db_module.SessionLocal() as writer:
+                    created, _ = save_session_protocol(writer, session_code, writer.get(Subject, subject.id))
+                    assert created
+
+        connection = reader.connection()
+        event.listen(connection, "after_cursor_execute", save_between_statements)
+        try:
+            items, total = query_subject_protocols(reader, subject.id)
+        finally:
+            event.remove(connection, "after_cursor_execute", save_between_statements)
+        assert saved_during_read
+        assert len(items) == total
+        items, total = query_subject_protocols(reader, subject.id)
+        assert total == len(items) == 1
 
 
 def test_compute_indices_calculates_classic_er_vr_pu_and_guards_edge_cases() -> None:
@@ -469,6 +597,9 @@ def test_compute_indices_calculates_classic_er_vr_pu_and_guards_edge_cases() -> 
     assert incomplete.vr is None
     assert incomplete.pu is None
     assert incomplete.reason == INCOMPLETE_SERIES_INDICES_REASON
+    duplicate = compute_indices([*complete, complete[0]])
+    assert duplicate.available is False
+    assert duplicate.reason == INCOMPLETE_SERIES_INDICES_REASON
 
     zero_dur = compute_indices(
         [TableMeasurement(table_number=i, duration_ms=0, errors_count=0) for i in range(1, 6)]

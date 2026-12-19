@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pydantic import field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+from app.security import normalize_username
 
 
 class Settings(BaseSettings):
@@ -16,19 +19,40 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    DATABASE_URL: str = "postgresql+psycopg://schulte:schulte@db:5432/schulte"
-    CORS_ORIGINS: list[str] = ["*"]
+    DATABASE_URL: str = ""
+    POSTGRES_USER: str = "schulte"
+    POSTGRES_PASSWORD: str = "schulte"
+    POSTGRES_DB: str = "schulte"
+    CORS_ORIGINS: list[str] | str = ["*"]
 
-    DB_INIT_MAX_RETRIES: int = 15
-    DB_INIT_RETRY_DELAY_SECONDS: float = 2.0
+    DB_INIT_MAX_RETRIES: int = Field(default=15, ge=1)
+    DB_INIT_RETRY_DELAY_SECONDS: float = Field(default=2.0, ge=0)
 
-    ADMIN_USERNAME: str = "admin"
-    ADMIN_PASSWORD: str = "admin123"
-    ADMIN_DISPLAY_NAME: str = "Психолог (Администратор)"
+    ADMIN_USERNAME: str = Field(default="admin", min_length=1, max_length=64)
+    ADMIN_PASSWORD: str = Field(default="admin123", min_length=1, max_length=256)
+    ADMIN_DISPLAY_NAME: str = Field(default="Психолог (Администратор)", max_length=255)
 
     COOKIE_NAME: str = "schulte_session"
     COOKIE_SECURE: bool = False
-    SESSION_TTL_HOURS: int = 720
+    SESSION_TTL_HOURS: int = Field(default=720, ge=1, le=2_147_483_647 // 3600)
+
+    @model_validator(mode="after")
+    def build_database_url(self):
+        if not self.DATABASE_URL:
+            self.DATABASE_URL = URL.create(
+                "postgresql+psycopg",
+                username=self.POSTGRES_USER,
+                password=self.POSTGRES_PASSWORD,
+                host="db",
+                port=5432,
+                database=self.POSTGRES_DB,
+            ).render_as_string(hide_password=False)
+        return self
+
+    @field_validator("ADMIN_USERNAME", mode="before")
+    @classmethod
+    def normalize_admin_username(cls, value: Any) -> Any:
+        return normalize_username(value) if isinstance(value, str) else value
 
     @field_validator("ADMIN_USERNAME", "ADMIN_PASSWORD", mode="after")
     @classmethod

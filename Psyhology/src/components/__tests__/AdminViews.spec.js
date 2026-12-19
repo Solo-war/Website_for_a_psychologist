@@ -163,6 +163,13 @@ describe('Admin UI views', () => {
     const generatedPassword = wrapper.get('[data-testid="create-password"]').element.value
     expect(generatedPassword.length).toBeGreaterThanOrEqual(8)
 
+    apiClient.listAdminPatients.mockResolvedValueOnce({
+      total: 2,
+      items: [
+        { ...SAMPLE_PATIENT, subject_code: 'SUBJ-new1', username: 'petrova' },
+        SAMPLE_PATIENT,
+      ],
+    })
     await wrapper.get('[data-testid="create-patient-form"]').trigger('submit')
     await flushPromises()
 
@@ -231,7 +238,7 @@ describe('Admin UI views', () => {
     })
     await flushPromises()
 
-    expect(apiClient.getAdminPatientProtocols).toHaveBeenCalledWith('SUBJ-ivanov1')
+    expect(apiClient.getAdminPatientProtocols).toHaveBeenCalledWith('SUBJ-ivanov1', { limit: 50, offset: 0 })
     expect(wrapper.find('[data-testid="admin-protocols-list"]').exists()).toBe(true)
 
     await wrapper.get('[data-testid="admin-protocol-item-SCH-abc123"]').trigger('click')
@@ -253,6 +260,62 @@ describe('Admin UI views', () => {
     await wrapper.get('[data-testid="admin-back-to-list-btn"]').trigger('click')
     expect(wrapper.find('[data-testid="admin-protocol-detail"]').exists()).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('loads the next page of a patient’s protocols', async () => {
+    const first = await apiClient.getAdminPatientProtocols()
+    apiClient.getAdminPatientProtocols
+      .mockResolvedValueOnce({ ...first, total: 51 })
+      .mockResolvedValueOnce({
+        ...first, total: 51, offset: 50,
+        items: [{ ...first.items[0], session_code: 'SCH-older' }],
+      })
+    const wrapper = mount(AdminResultsView)
+    await flushPromises()
+    await wrapper.get('[data-testid="pagination-next"]').trigger('click')
+    await flushPromises()
+    expect(apiClient.getAdminPatientProtocols).toHaveBeenLastCalledWith('SUBJ-ivanov1', { limit: 50, offset: 50 })
+    expect(wrapper.find('[data-testid="admin-protocol-item-SCH-older"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="pagination-next"]').element.disabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('does not replace a selected patient’s protocols with a late response for another patient', async () => {
+    const first = await apiClient.getAdminPatientProtocols()
+    apiClient.listAdminPatients.mockResolvedValueOnce({
+      total: 2,
+      items: [SAMPLE_PATIENT, { ...SAMPLE_PATIENT, subject_code: 'SUBJ-second', display_name: 'Другой пациент' }],
+    })
+    let resolveOld
+    apiClient.getAdminPatientProtocols.mockReturnValueOnce(new Promise((resolve) => {
+      resolveOld = resolve
+    }))
+    const wrapper = mount(AdminResultsView)
+    // The patient selector must be available as soon as the patient list loads.
+    await flushPromises()
+    apiClient.getAdminPatientProtocols.mockResolvedValueOnce({ ...first, total: 0, items: [] })
+    await wrapper.get('[data-testid="admin-patient-select"]').setValue('SUBJ-second')
+    await flushPromises()
+    resolveOld(first)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="admin-protocols-empty"]').text()).toContain('Другой пациент')
+    expect(wrapper.find('[data-testid="admin-protocol-item-SCH-abc123"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps patient search results from the latest filter request', async () => {
+    const wrapper = mount(AdminPatientsView)
+    await flushPromises()
+    let resolveOld
+    apiClient.listAdminPatients.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
+    await wrapper.get('[data-testid="patients-search-input"]').setValue('И')
+    apiClient.listAdminPatients.mockResolvedValueOnce({ total: 0, items: [] })
+    await wrapper.get('[data-testid="patients-search-input"]').setValue('Несуществующий')
+    await flushPromises()
+    resolveOld({ total: 1, items: [SAMPLE_PATIENT] })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="patients-empty"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

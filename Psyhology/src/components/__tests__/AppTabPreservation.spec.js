@@ -15,6 +15,7 @@ vi.mock('@/api/client', async (importOriginal) => {
     getProtocols: vi.fn(),
     recordTable: vi.fn(),
     abortSession: vi.fn(),
+    saveProtocol: vi.fn(),
   }
 })
 
@@ -88,6 +89,45 @@ describe('App tab switching with active test session', () => {
     expect(wrapper.get('[data-testid="expected-number"]').text()).toBe('2')
     expect(wrapper.get('[data-testid="abort-test-btn"]').attributes('disabled')).toBeDefined()
 
+    wrapper.unmount()
+  })
+
+  it('updates history when saving finishes while the patient is on the history tab', async () => {
+    const base = await apiClient.createSession()
+    const measurements = []
+    apiClient.recordTable.mockImplementation(async (_code, payload) => {
+      measurements.push(payload)
+      return {
+        ...base,
+        status: measurements.length === 5 ? 'completed' : 'in_progress',
+        measurements: [...measurements],
+      }
+    })
+    let resolveSave
+    apiClient.saveProtocol.mockReturnValueOnce(new Promise((resolve) => { resolveSave = resolve }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('[data-testid="start-test-btn"]').trigger('click')
+    await flushPromises()
+    for (let table = 1; table <= 5; table += 1) {
+      for (let number = 1; number <= 25; number += 1) {
+        await wrapper.get(`[data-testid="cell-${number}"]`).trigger('click')
+      }
+      await flushPromises()
+    }
+    await wrapper.get('[data-testid="save-protocol-btn"]').trigger('click')
+    await wrapper.get('[data-testid="nav-history"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="history-empty"]').exists()).toBe(true)
+    const saved = { ...base, protocol_code: 'PRT-saved', status: 'completed' }
+    apiClient.getProtocols.mockResolvedValue({
+      subject: PATIENT_SUBJECT, total: 1, limit: 50, offset: 0, items: [saved],
+    })
+    resolveSave({ protocol: saved, message: 'Результат сохранён' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="protocol-item-SCH-test1234"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="nav-test"]').trigger('click')
+    expect(wrapper.get('[data-testid="save-confirmation"]').text()).toContain('PRT-saved')
     wrapper.unmount()
   })
 })

@@ -35,6 +35,7 @@ from app.errors import AppError, register_exception_handlers
 from app.models import SavedProtocol, TestSession, User
 from app.schemas import (
     STATUS_LABELS,
+    MAX_DB_OFFSET,
     AbortSessionRequest,
     AdminArchiveRequest,
     AdminPasswordResetRequest,
@@ -45,7 +46,6 @@ from app.schemas import (
     AdminProtocolSummaryResponse,
     AuthMeResponse,
     HealthResponse,
-    IndicesBlock,
     LoginRequest,
     LogoutResponse,
     ProtocolListItem,
@@ -69,7 +69,6 @@ from app.services import (
     get_test_session,
     list_subject_protocols,
     record_session_table,
-    resolve_protocol_indices,
     save_session_protocol,
     utcnow,
 )
@@ -89,7 +88,7 @@ def _build_session_response(session: TestSession) -> SessionResponse:
         measurements=measurements,
         total_duration_ms=total_duration_ms,
         total_errors=total_errors,
-        indices=compute_indices(measurements),
+        indices=compute_indices(measurements if session.status == "completed" else []),
         is_saved=session.saved_protocol is not None,
         started_at=ensure_utc(session.started_at) or utcnow(),
         finished_at=ensure_utc(session.finished_at),
@@ -109,7 +108,7 @@ def _build_protocol_response(protocol: SavedProtocol) -> ProtocolResponse:
         measurements=measurements,
         total_duration_ms=protocol.total_duration_ms,
         total_errors=protocol.total_errors,
-        indices=resolve_protocol_indices(protocol, measurements),
+        indices=compute_indices(measurements),
         tested_at=ensure_utc(protocol.tested_at) or utcnow(),
         saved_at=ensure_utc(protocol.saved_at) or utcnow(),
     )
@@ -168,6 +167,15 @@ app.add_middleware(
 
 register_exception_handlers(app)
 
+
+@app.middleware("http")
+async def disable_api_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 api_router = APIRouter(prefix="/api")
 
 
@@ -183,10 +191,12 @@ def health_check(db: Session = Depends(get_db)) -> HealthResponse:
 @api_router.post("/auth/login", response_model=AuthMeResponse)
 def login(
     payload: LoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> AuthMeResponse:
     user = authenticate_user(db, payload.username, payload.password)
+    revoke_session_by_token(db, request.cookies.get(settings.COOKIE_NAME))
     raw_token, _auth_session = create_auth_session(db, user)
     response.set_cookie(
         key=settings.COOKIE_NAME,
@@ -207,6 +217,7 @@ def logout(
     db: Session = Depends(get_db),
 ) -> LogoutResponse:
     revoke_session_by_token(db, request.cookies.get(settings.COOKIE_NAME))
+    db.commit()
     response.delete_cookie(
         key=settings.COOKIE_NAME,
         path="/",
@@ -295,7 +306,7 @@ def save_protocol(
 @api_router.get("/protocols", response_model=ProtocolListResponse)
 def list_protocols(
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_DB_OFFSET),
     current_user: User = Depends(require_patient),
     db: Session = Depends(get_db),
 ) -> ProtocolListResponse:
@@ -379,7 +390,7 @@ def admin_archive_patient(
 def admin_list_patient_protocols(
     subject_code: str,
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_DB_OFFSET),
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ProtocolListResponse:
@@ -399,7 +410,7 @@ def admin_protocols_summary(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_DB_OFFSET),
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminProtocolSummaryResponse:

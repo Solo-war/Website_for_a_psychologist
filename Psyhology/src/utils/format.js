@@ -13,9 +13,10 @@ export function formatSeconds(durationMs) {
 /**
  * Formats an ISO timestamp string into Russian locale date and time.
  * @param {string | null | undefined} isoValue
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function formatDateTime(isoValue) {
+export function formatDateTime(isoValue, timeZone) {
   if (!isoValue) {
     return '—'
   }
@@ -24,6 +25,7 @@ export function formatDateTime(isoValue) {
     return '—'
   }
   return new Intl.DateTimeFormat('ru-RU', {
+    timeZone,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

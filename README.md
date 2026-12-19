@@ -10,7 +10,7 @@
 
 ## Запуск приложения
 
-Запуск с чистой базой и сборкой всех сервисов:
+Запуск со сборкой всех сервисов (существующая база сохраняется):
 
 ```bash
 docker compose up --build
@@ -61,6 +61,7 @@ docker compose down -v
 - `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` — учётные данные администратора.
 - `COOKIE_SECURE` — `false` для локального HTTP (`http://localhost:5173`), `true` для HTTPS.
 - `SESSION_TTL_HOURS` — время жизни сессии в часах (по умолчанию `720` — 30 дней).
+- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` — параметры подключения Compose. URL строится с экранированием специальных символов. При отдельном запуске backend можно задать готовый `DATABASE_URL`.
 
 ## Документация
 
@@ -74,31 +75,31 @@ docker compose down -v
 > docker compose run --rm --no-deps backend alembic stamp 0001_initial_schema
 > docker compose up --build -d
 > ```
-> Не используйте `alembic stamp head` на старой схеме — это пропустит миграции `0002` и `0003`.
+> Не используйте `alembic stamp head` на старой схеме — это пропустит миграции `0002`, `0003` и `0004`.
 
 ## Проверка
 
-Сброс базы в чистое состояние (удаляет том `schulte_postgres_data` и пересоздаёт администратора):
-
-```bash
-docker compose down -v && docker compose up --build -d
-```
-
-Запуск API-тестов бэкенда (`pytest` внутри контейнера):
+Запуск API-тестов бэкенда (`pytest` внутри контейнера с изолированной временной SQLite по умолчанию):
 
 ```bash
 docker compose exec -T backend pytest -v
 ```
 
-Запуск юнит- и компонентных тестов фронтенда (`Vitest`, требуется Node.js `>=22.18` согласно `Psyhology/package.json`):
+Запуск тестов и сборки фронтенда (Node.js `^22.18.0 || >=24.12.0`):
 
 ```bash
+npm --prefix Psyhology ci
 npm --prefix Psyhology test
+npm --prefix Psyhology run build
 ```
 
-Запуск сквозной приёмочной проверки браузером (`Playwright`):
+Установка зависимостей браузерной проверки (`Playwright`) и её запуск на работающем тестовом экземпляре:
 
 ```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tests/e2e/requirements.txt
+.venv/bin/python -m playwright install chromium
 .venv/bin/python -m unittest discover -s tests/e2e -p "test_*.py" -v
 ```
 
+E2E создаёт тестового пациента и протоколы, затем очищает их через соответствующий сервис PostgreSQL в Compose. Для отдельного тестового экземпляра переопределите имя тома `postgres_data` и опубликованные порты в дополнительном Compose-файле, задайте `E2E_BASE_URL` и используйте тот же Compose-проект при запуске тестов и очистке. Для проверки API на PostgreSQL укажите `TEST_DATABASE_URL` отдельной тестовой базы с правом создавать схемы. Каждый тест создаёт и удаляет собственную изолированную схему.

@@ -66,7 +66,11 @@ def run_db_cleanup(
         )
 
 
-def run_user_cleanup(usernames: list[str]) -> None:
+def run_user_cleanup(
+    usernames: list[str],
+    env: Mapping[str, str] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> None:
     if not usernames:
         return
     for name in usernames:
@@ -81,14 +85,19 @@ def run_user_cleanup(usernames: list[str]) -> None:
         f"DELETE FROM subjects WHERE user_id IN (SELECT id FROM users WHERE username IN ({names_sql})); "
         f"DELETE FROM users WHERE username IN ({names_sql});"
     )
-    pg_user = os.environ.get("POSTGRES_USER", "schulte")
-    pg_db = os.environ.get("POSTGRES_DB", "schulte")
-    subprocess.run(
+    env_map = env if env is not None else os.environ
+    pg_user = env_map.get("POSTGRES_USER", "schulte")
+    pg_db = env_map.get("POSTGRES_DB", "schulte")
+    result = runner(
         ["docker", "compose", "exec", "-T", "db", "psql", "-U", pg_user, "-d", pg_db, "-c", sql],
         check=False,
         capture_output=True,
         text=True,
     )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"E2E user cleanup failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
 
 
 class MvpAcceptanceE2ETest(unittest.TestCase):
@@ -101,8 +110,6 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
         cls.created_usernames = []
         cls._playwright = sync_playwright().start()
         launch_kwargs: dict = {"headless": True, "args": ["--no-sandbox", "--disable-dev-shm-usage"]}
-        if os.path.exists("/snap/bin/chromium"):
-            launch_kwargs["executable_path"] = "/snap/bin/chromium"
         cls._browser = cls._playwright.chromium.launch(**launch_kwargs)
 
     @classmethod
@@ -115,9 +122,9 @@ class MvpAcceptanceE2ETest(unittest.TestCase):
                 cls._playwright.stop()
 
         if os.environ.get("E2E_CLEANUP_DB", "1") == "1":
-            if cls.created_sessions:
+            try:
                 run_db_cleanup(cls.created_sessions)
-            if cls.created_usernames:
+            finally:
                 run_user_cleanup(cls.created_usernames)
 
     def _new_monitored_page(self) -> tuple[Page, list[str], list[str], list[str]]:

@@ -24,11 +24,93 @@ def test_password_hashing_and_token_helpers() -> None:
     assert "Secret123!" not in hashed
     assert verify_password("Secret123!", hashed) is True
     assert verify_password("WrongPass!", hashed) is False
+    assert verify_password("Secret123!", "scrypt$00$") is False
 
     token_a = generate_session_token()
     token_b = generate_session_token()
     assert token_a != token_b
     assert len(hash_session_token(token_a)) == 64
+
+
+def test_concurrent_patient_creation_preserves_unique_login(client, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    import app.admin_service as service
+    from app.config import settings
+
+    assert client.post("/api/auth/login", json={
+        "username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD,
+    }).status_code == 200
+    original_hash = service.hash_password
+    barrier = Barrier(2, timeout=5)
+
+    def synchronized_hash(password):
+        result = original_hash(password)
+        barrier.wait()
+        return result
+
+    monkeypatch.setattr(service, "hash_password", synchronized_hash)
+    payload = {"username": "racing_patient", "password": "Secret123", "display_name": "Пациент"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.post("/api/admin/patients", json=payload), range(2)))
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert client.get("/api/admin/patients").json()["total"] == 1
+
+
+def test_summary_accepts_last_representable_date(client) -> None:
+    from app.config import settings
+
+    assert client.post("/api/auth/login", json={
+        "username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD,
+    }).status_code == 200
+    response = client.get("/api/admin/protocols/summary?date_to=9999-12-31")
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+
+
+def test_password_reset_revokes_session_from_concurrent_login(client, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+
+    import app.db as db_module
+    import app.main as main_module
+    from fastapi.testclient import TestClient
+
+    if db_module.engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL row locks")
+
+    _login_as_admin(client)
+    patient = client.post("/api/admin/patients", json={
+        "username": "race_login", "password": "OldPassword1", "display_name": "Пациент",
+    }).json()
+    authenticated = Event()
+    release = Event()
+    original_create = main_module.create_auth_session
+
+    def delayed_create(db, user):
+        authenticated.set()
+        assert release.wait(timeout=10)
+        return original_create(db, user)
+
+    monkeypatch.setattr(main_module, "create_auth_session", delayed_create)
+    with TestClient(main_module.app) as patient_client, ThreadPoolExecutor(max_workers=2) as pool:
+        login = pool.submit(patient_client.post, "/api/auth/login", json={
+            "username": "race_login", "password": "OldPassword1",
+        })
+        try:
+            assert authenticated.wait(timeout=5)
+            reset = pool.submit(client.post, f"/api/admin/patients/{patient['subject_code']}/password",
+                                json={"password": "NewPassword2"})
+            try:
+                reset.result(timeout=1)
+            except TimeoutError:
+                pass
+        finally:
+            release.set()
+        assert login.result(timeout=5).status_code == 200
+        assert reset.result(timeout=5).status_code == 200
+        assert patient_client.get("/api/auth/me").status_code == 401
 
 
 def test_alembic_0003_upgrades_legacy_demo_subject_and_downgrades(
@@ -190,9 +272,7 @@ def test_archived_patient_cannot_login_and_expired_cookie_returns_401(client) ->
     expired_resp = client.get("/api/auth/me")
     assert expired_resp.status_code == 401
     assert expired_resp.json()["error"]["code"] == "UNAUTHENTICATED"
-    expired_set_cookie = expired_resp.headers.get("set-cookie", "")
-    assert "schulte_session=" in expired_set_cookie
-    assert "max-age=0" in expired_set_cookie.lower()
+    assert "set-cookie" not in expired_resp.headers
 
     with db_module.SessionLocal() as db:
         remaining = db.scalars(
@@ -206,9 +286,50 @@ def test_archived_patient_cannot_login_and_expired_cookie_returns_401(client) ->
     forged_resp = client.get("/api/auth/me")
     assert forged_resp.status_code == 401
     assert forged_resp.json()["error"]["code"] == "UNAUTHENTICATED"
-    forged_set_cookie = forged_resp.headers.get("set-cookie", "")
-    assert "schulte_session=" in forged_set_cookie
-    assert "max-age=0" in forged_set_cookie.lower()
+    assert "set-cookie" not in forged_resp.headers
+
+
+def test_old_unauthenticated_response_cannot_clear_new_login(client) -> None:
+    from app.config import settings
+
+    _login_as_admin(client)
+    old_token = client.cookies.get(settings.COOKIE_NAME)
+    logout = client.post("/api/auth/logout")
+    assert "max-age=0" in logout.headers["set-cookie"].lower()
+    _login_as_admin(client)
+    new_token = client.cookies.get(settings.COOKIE_NAME)
+    assert new_token != old_token
+    response = client.get("/api/auth/me", headers={"Cookie": f"{settings.COOKIE_NAME}={old_token}"})
+    assert response.status_code == 401
+    assert client.cookies.get(settings.COOKIE_NAME) == new_token
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_successful_login_rotates_only_the_cookie_used_by_this_browser(client) -> None:
+    from app.config import settings
+    from app.models import AuthSession
+    from app.security import hash_session_token
+    import app.db as db_module
+
+    _login_as_admin(client)
+    first_token = client.cookies.get(settings.COOKIE_NAME)
+    second_login = client.post("/api/auth/login", json={
+        "username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD,
+    })
+    assert second_login.status_code == 200
+    assert client.cookies.get(settings.COOKIE_NAME) != first_token
+    with db_module.SessionLocal() as db:
+        assert db.scalar(select(AuthSession).where(
+            AuthSession.token_hash == hash_session_token(first_token)
+        )) is None
+
+
+def test_authenticated_api_responses_are_not_cacheable(client) -> None:
+    _login_as_admin(client)
+    for path in ("/api/auth/me", "/api/admin/patients", "/api/admin/protocols/summary"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "no-store" in response.headers.get("cache-control", "")
 
 
 def test_concurrent_expired_session_cleanup_avoids_stale_data_error(
@@ -643,7 +764,12 @@ def test_alembic_0004_backfills_legacy_protocol_indices_and_downgrades(
     eng.dispose()
 
 
-def test_protocol_read_fallback_recomputes_unavailable_legacy_indices(client) -> None:
+@pytest.mark.parametrize("stored_indices", [
+    {"available": False, "er": None, "vr": None, "pu": None, "reason": "N/A"},
+    {"available": True, "er": 999, "vr": None, "pu": 1.0, "reason": None},
+    {"available": True, "er": "invalid", "vr": 1.0, "pu": 1.0, "reason": None},
+])
+def test_protocol_read_fallback_recomputes_unavailable_legacy_indices(client, stored_indices) -> None:
     import app.db as db_module
     from app.models import SavedProtocol, Subject, TestSession
 
@@ -683,7 +809,7 @@ def test_protocol_read_fallback_recomputes_unavailable_legacy_indices(client) ->
                 ],
                 total_duration_ms=117600,
                 total_errors=4,
-                indices={"available": False, "er": None, "vr": None, "pu": None, "reason": "N/A"},
+                indices=stored_indices,
                 tested_at=datetime.now(timezone.utc),
             )
         )
@@ -699,6 +825,10 @@ def test_protocol_read_fallback_recomputes_unavailable_legacy_indices(client) ->
         "pu": 0.99,
         "reason": None,
     }
+    summary = client.get("/api/admin/protocols/summary")
+    assert summary.status_code == 200
+    assert summary.json()["averages"]["avg_er"] == 23.52
+    assert summary.json()["averages"]["avg_vr"] == 1.04
 
 
 def test_admin_protocols_summary_requires_admin_and_handles_empty(client) -> None:
@@ -911,6 +1041,10 @@ def test_admin_protocols_summary_computes_full_averages_filters_and_excludes_dem
         "avg_vr": 1.0,
         "avg_pu": 0.97,
     }
+    beyond_last_page = client.get("/api/admin/protocols/summary?limit=1&offset=10").json()
+    assert beyond_last_page["total"] == 3
+    assert beyond_last_page["items"] == []
+    assert beyond_last_page["averages"] == body["averages"]
 
     # Exclude archived -> only active_p's 2 rows
     no_arch = client.get("/api/admin/protocols/summary?include_archived=false")

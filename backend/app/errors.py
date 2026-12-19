@@ -7,8 +7,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 
-from app.config import settings
-
 logger = logging.getLogger(__name__)
 
 
@@ -34,21 +32,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     """Register unified exception handlers on the FastAPI application."""
 
     @app.exception_handler(AppError)
-    async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        response = error_response(exc.status_code, exc.code, exc.message)
-        if (
-            exc.status_code == 401
-            and exc.code == "UNAUTHENTICATED"
-            and settings.COOKIE_NAME in request.cookies
-        ):
-            response.delete_cookie(
-                key=settings.COOKIE_NAME,
-                path="/",
-                httponly=True,
-                samesite="lax",
-                secure=settings.COOKIE_SECURE,
-            )
-        return response
+    async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
+        # A late 401 must not expire a cookie issued by a subsequent login.
+        return error_response(exc.status_code, exc.code, exc.message)
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(

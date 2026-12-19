@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 import unittest
 
-from tests.e2e.test_mvp_uc01_uc04 import build_cleanup_sql, run_db_cleanup
+from tests.e2e.test_mvp_uc01_uc04 import build_cleanup_sql, run_db_cleanup, run_user_cleanup
 
 
 class CleanupHelperTest(unittest.TestCase):
@@ -32,6 +32,13 @@ class CleanupHelperTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("custom_user", calls[0])
         self.assertIn("custom_db", calls[0])
+
+    def test_run_user_cleanup_reports_database_failure(self) -> None:
+        def fake_runner(cmd, **_kwargs):
+            return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr="psql failed")
+
+        with self.assertRaises(RuntimeError):
+            run_user_cleanup(["e2e_patient"], runner=fake_runner)
 
 
 if __name__ == "__main__":

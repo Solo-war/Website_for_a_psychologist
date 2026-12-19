@@ -41,7 +41,7 @@ _saved_protocols = sa.table(
 def _compute_backfill_indices(raw_measurements: Any, total_duration_ms: int) -> dict[str, Any] | None:
     if isinstance(raw_measurements, str):
         raw_measurements = json.loads(raw_measurements)
-    if not isinstance(raw_measurements, list):
+    if not isinstance(raw_measurements, list) or len(raw_measurements) != 5:
         return None
     by_table: dict[int, int] = {}
     for item in raw_measurements:
@@ -49,7 +49,7 @@ def _compute_backfill_indices(raw_measurements: Any, total_duration_ms: int) -> 
             continue
         tnum = item.get("table_number")
         dur = item.get("duration_ms")
-        if isinstance(tnum, int) and isinstance(dur, int):
+        if isinstance(tnum, int) and isinstance(dur, int) and dur >= 0:
             by_table[tnum] = dur
     if set(by_table.keys()) != {1, 2, 3, 4, 5}:
         return None

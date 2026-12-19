@@ -18,6 +18,7 @@ describe('format utilities', () => {
     expect(formatDateTime(null)).toBe('—')
     expect(formatDateTime('not-a-date')).toBe('—')
     expect(formatDateTime('2026-12-05T13:12:00Z')).not.toBe('—')
+    expect(formatDateTime('2026-12-05T23:59:59Z', 'UTC')).toContain('05.12.2026')
   })
 
   it('formats TestConditions summary items for standard_5x5', () => {

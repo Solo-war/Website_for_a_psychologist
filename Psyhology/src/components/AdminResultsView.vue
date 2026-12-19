@@ -5,6 +5,7 @@ import {
   getAdminProtocol,
   listAdminPatients,
 } from '@/api/client'
+import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
@@ -24,6 +25,11 @@ const protocolsSubject = ref(null)
 const protocols = ref([])
 const isLoadingProtocols = ref(false)
 const protocolsError = ref('')
+const PAGE_LIMIT = 50
+const offset = ref(0)
+const total = ref(0)
+let protocolsRequestId = 0
+let detailRequestId = 0
 
 const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
@@ -34,7 +40,14 @@ const selectedPatient = computed(() =>
   patients.value.find((p) => p.subject_code === selectedSubjectCode.value) || null,
 )
 
-async function loadPatientProtocols(subjectCode) {
+async function loadPatientProtocols(subjectCode, pageOffset = 0) {
+  const requestId = ++protocolsRequestId
+  detailRequestId += 1
+  isLoadingDetail.value = false
+  offset.value = pageOffset
+  total.value = 0
+  selectedProtocol.value = null
+  detailError.value = ''
   if (!subjectCode) {
     protocols.value = []
     protocolsSubject.value = null
@@ -43,17 +56,18 @@ async function loadPatientProtocols(subjectCode) {
 
   isLoadingProtocols.value = true
   protocolsError.value = ''
-  selectedProtocol.value = null
-  detailError.value = ''
-
   try {
-    const data = await getAdminPatientProtocols(subjectCode)
+    const data = await getAdminPatientProtocols(subjectCode, { limit: PAGE_LIMIT, offset: pageOffset })
+    if (requestId !== protocolsRequestId) return
     protocols.value = Array.isArray(data?.items) ? data.items : []
     protocolsSubject.value = data?.subject || null
+    total.value = data.total
   } catch (err) {
-    protocolsError.value = err?.message || 'Не удалось загрузить протоколы пациента.'
+    if (requestId === protocolsRequestId) {
+      protocolsError.value = err?.message || 'Не удалось загрузить протоколы пациента.'
+    }
   } finally {
-    isLoadingProtocols.value = false
+    if (requestId === protocolsRequestId) isLoadingProtocols.value = false
   }
 }
 
@@ -80,7 +94,7 @@ async function loadPatients() {
     }
 
     if (selectedSubjectCode.value) {
-      await loadPatientProtocols(selectedSubjectCode.value)
+      loadPatientProtocols(selectedSubjectCode.value)
     }
   } catch (err) {
     patientsError.value = err?.message || 'Не удалось загрузить список пациентов.'
@@ -91,17 +105,23 @@ async function loadPatients() {
 
 async function openProtocol(sessionCode) {
   if (isLoadingDetail.value) return
+  const requestId = ++detailRequestId
   isLoadingDetail.value = true
   loadingSessionCode.value = sessionCode
   detailError.value = ''
 
   try {
-    selectedProtocol.value = await getAdminProtocol(sessionCode)
+    const protocol = await getAdminProtocol(sessionCode)
+    if (requestId === detailRequestId) selectedProtocol.value = protocol
   } catch (err) {
-    detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+    if (requestId === detailRequestId) {
+      detailError.value = err?.message || `Не удалось загрузить протокол ${sessionCode}.`
+    }
   } finally {
-    isLoadingDetail.value = false
-    loadingSessionCode.value = ''
+    if (requestId === detailRequestId) {
+      isLoadingDetail.value = false
+      loadingSessionCode.value = ''
+    }
   }
 }
 
@@ -217,7 +237,7 @@ onMounted(() => {
             type="button"
             class="btn btn-secondary btn-sm"
             :disabled="isLoadingProtocols"
-            @click="loadPatientProtocols(selectedSubjectCode)"
+            @click="loadPatientProtocols(selectedSubjectCode, offset)"
           >
             Обновить
           </button>
@@ -234,7 +254,7 @@ onMounted(() => {
           <button
             type="button"
             class="btn btn-secondary btn-sm"
-            @click="loadPatientProtocols(selectedSubjectCode)"
+            @click="loadPatientProtocols(selectedSubjectCode, offset)"
           >
             Повторить
           </button>
@@ -283,6 +303,14 @@ onMounted(() => {
             </div>
           </button>
         </div>
+        <ProtocolPagination
+          v-if="!isLoadingProtocols && !protocolsError"
+          :offset="offset"
+          :limit="PAGE_LIMIT"
+          :total="total"
+          :disabled="isLoadingDetail"
+          @change="loadPatientProtocols(selectedSubjectCode, $event)"
+        />
       </template>
     </section>
   </div>

@@ -20,7 +20,7 @@ from app.schemas import (
     TableMeasurement,
 )
 from app.security import hash_password
-from app.services import ensure_utc, query_subject_protocols, resolve_protocol_indices, utcnow
+from app.services import compute_indices, ensure_utc, query_subject_protocols, utcnow
 
 
 def _load_non_demo_subject(db: Session, subject_code: str) -> Subject:
@@ -141,12 +141,11 @@ def create_patient(db: Session, payload: AdminPatientCreateRequest) -> AdminPati
         is_active=True,
     )
     db.add(user)
-    db.flush()
 
     subject = Subject(
         subject_code=f"SUBJ-{uuid4().hex[:10]}",
         display_name=payload.display_name,
-        user_id=user.id,
+        user=user,
         is_demo=False,
         is_archived=False,
     )
@@ -225,6 +224,8 @@ def reset_patient_password(db: Session, subject_code: str, new_password: str) ->
         )
 
     subject.user.password_hash = hash_password(new_password)
+    # Lock the updated user before revoking sessions, including concurrent logins.
+    db.flush()
     revoke_user_sessions(db, subject.user.id)
     db.commit()
 
@@ -246,6 +247,7 @@ def set_patient_archived(
     subject.is_archived = is_archived
     subject.user.is_active = not is_archived
     if is_archived:
+        db.flush()
         revoke_user_sessions(db, subject.user.id)
 
     db.commit()
@@ -325,14 +327,14 @@ def get_admin_protocols_summary(
         stmt = stmt.where(
             SavedProtocol.tested_at >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
         )
-    if date_to is not None:
+    if date_to is not None and date_to < date.max:
         stmt = stmt.where(
             SavedProtocol.tested_at
             < datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
         )
 
     stmt = stmt.order_by(SavedProtocol.tested_at.desc(), SavedProtocol.id.desc())
-    protocols = list(db.scalars(stmt).all())
+    protocols = db.scalars(stmt.execution_options(yield_per=200))
 
     table_buckets: dict[int, list[int]] = {n: [] for n in range(1, 6)}
     total_durations: list[int] = []
@@ -340,12 +342,12 @@ def get_admin_protocols_summary(
     er_vals: list[float] = []
     vr_vals: list[float] = []
     pu_vals: list[float] = []
-    all_items: list[AdminProtocolSummaryItem] = []
+    items: list[AdminProtocolSummaryItem] = []
 
-    for protocol in protocols:
+    for index, protocol in enumerate(protocols):
         measurements = [TableMeasurement.model_validate(item) for item in protocol.measurements]
         by_table = {m.table_number: m.duration_ms for m in measurements}
-        resolved_indices = resolve_protocol_indices(protocol, measurements)
+        resolved_indices = compute_indices(measurements)
 
         for table_num in range(1, 6):
             if table_num in by_table:
@@ -363,8 +365,10 @@ def get_admin_protocols_summary(
         if pu_val is not None:
             pu_vals.append(pu_val)
 
+        if not offset <= index < offset + limit:
+            continue
         subj = protocol.subject
-        all_items.append(
+        items.append(
             AdminProtocolSummaryItem(
                 protocol_code=protocol.protocol_code,
                 session_code=protocol.session_code,
@@ -388,7 +392,7 @@ def get_admin_protocols_summary(
         )
 
     averages = AdminProtocolAverages(
-        protocols_count=len(all_items),
+        protocols_count=len(total_durations),
         avg_t1_ms=_mean_or_none(table_buckets[1], 1),
         avg_t2_ms=_mean_or_none(table_buckets[2], 1),
         avg_t3_ms=_mean_or_none(table_buckets[3], 1),
@@ -402,10 +406,10 @@ def get_admin_protocols_summary(
     )
 
     return AdminProtocolSummaryResponse(
-        total=len(all_items),
+        total=len(total_durations),
         limit=limit,
         offset=offset,
         averages=averages,
-        items=all_items[offset : offset + limit],
+        items=items,
     )
 

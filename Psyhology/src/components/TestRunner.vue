@@ -3,14 +3,8 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { abortSession, createSession, recordTable } from '@/api/client'
 import { formatSeconds, generateShuffledGrid } from '@/utils/format'
 
-const props = defineProps({
-  subject: {
-    type: Object,
-    default: null,
-  },
-})
-
 const emit = defineEmits(['session-finished'])
+let disposed = false
 
 const stage = ref('intro') // 'intro' | 'active'
 const session = ref(null)
@@ -35,6 +29,7 @@ let correctTimeoutId = null
 
 const isSubmitting = ref(false)
 const isAborting = ref(false)
+const pendingAbort = ref(false)
 const actionError = ref('')
 const pendingTablePayload = ref(null)
 
@@ -88,8 +83,8 @@ async function handleStartTest() {
   startError.value = ''
 
   try {
-    const subjectCode = props.subject?.subject_code || 'demo-subject'
-    const created = await createSession(subjectCode)
+    const created = await createSession()
+    if (disposed) return
     session.value = created
     stage.value = 'active'
     setupTable(1)
@@ -107,6 +102,7 @@ function triggerWrongFlash(num) {
   }
   wrongCell.value = null
   nextTick(() => {
+    if (disposed) return
     wrongCell.value = num
     wrongTimeoutId = setTimeout(() => {
       wrongCell.value = null
@@ -134,6 +130,7 @@ async function submitCompletedTable(payload) {
 
   try {
     const updated = await recordTable(session.value.session_code, payload)
+    if (disposed) return
     session.value = updated
     pendingTablePayload.value = null
 
@@ -153,7 +150,7 @@ async function submitCompletedTable(payload) {
 }
 
 function handleCellClick(num) {
-  if (stage.value !== 'active' || isSubmitting.value || isAborting.value || pendingTablePayload.value) {
+  if (stage.value !== 'active' || isSubmitting.value || pendingAbort.value || pendingTablePayload.value) {
     return
   }
 
@@ -191,22 +188,24 @@ async function handleRetrySubmitTable() {
 async function handleAbortTest() {
   if (!canAbort.value || !session.value) return
   isAborting.value = true
+  pendingAbort.value = true
   actionError.value = ''
   stopTimer()
 
   try {
     const aborted = await abortSession(session.value.session_code, currentTableNumber.value)
+    if (disposed) return
     session.value = aborted
     emit('session-finished', aborted)
   } catch (err) {
     actionError.value = err?.message || 'Не удалось прервать тестирование.'
-    startTimer()
   } finally {
     isAborting.value = false
   }
 }
 
 onBeforeUnmount(() => {
+  disposed = true
   stopTimer()
   if (wrongTimeoutId !== null) clearTimeout(wrongTimeoutId)
   if (correctTimeoutId !== null) clearTimeout(correctTimeoutId)
@@ -321,7 +320,7 @@ onBeforeUnmount(() => {
       <div class="grid-stage">
         <div
           class="schulte-grid"
-          :class="{ 'grid-locked': isSubmitting || isAborting || Boolean(pendingTablePayload) }"
+          :class="{ 'grid-locked': isSubmitting || pendingAbort || Boolean(pendingTablePayload) }"
           role="group"
           aria-label="Таблица Шульте 5 на 5"
           data-testid="schulte-grid"
@@ -336,7 +335,7 @@ onBeforeUnmount(() => {
               'is-correct': correctCell === num,
             }"
             :data-testid="`cell-${num}`"
-            :disabled="isSubmitting || isAborting || Boolean(pendingTablePayload)"
+            :disabled="isSubmitting || pendingAbort || Boolean(pendingTablePayload)"
             @click="handleCellClick(num)"
           >
             {{ num }}
@@ -353,7 +352,7 @@ onBeforeUnmount(() => {
             :disabled="!canAbort"
             @click="handleAbortTest"
           >
-            {{ isAborting ? 'Прерывание…' : 'Прервать тест' }}
+            {{ isAborting ? 'Прерывание…' : pendingAbort ? 'Повторить прерывание' : 'Прервать тест' }}
           </button>
 
           <p

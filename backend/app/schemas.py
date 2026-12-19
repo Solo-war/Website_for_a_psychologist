@@ -12,6 +12,8 @@ ZERO_DURATION_INDICES_REASON = (
     "Невозможно рассчитать индексы ВР и ПУ при нулевом общем времени прохождения."
 )
 UNAVAILABLE_INDICES_REASON = INCOMPLETE_SERIES_INDICES_REASON
+MAX_DB_INTEGER = 2**31 - 1
+MAX_DB_OFFSET = 2**63 - 1
 
 STATUS_LABELS: dict[str, str] = {
     "in_progress": "В процессе",
@@ -140,8 +142,8 @@ class RecordTableRequest(BaseModel):
     """Request payload to record a completed table measurement."""
 
     table_number: int = Field(..., ge=1, le=5)
-    duration_ms: int = Field(..., ge=0)
-    errors_count: int = Field(default=0, ge=0)
+    duration_ms: int = Field(..., ge=0, le=MAX_DB_INTEGER)
+    errors_count: int = Field(default=0, ge=0, le=MAX_DB_INTEGER)
 
 
 class AbortSessionRequest(BaseModel):

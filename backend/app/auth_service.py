@@ -30,6 +30,7 @@ def authenticate_user(db: Session, username: str, password: str) -> User:
         select(User)
         .options(joinedload(User.subject))
         .where(User.username == normalized)
+        .with_for_update(of=User)
     )
     user = db.execute(stmt).scalar_one_or_none()
     if user is None or not verify_password(password, user.password_hash):
@@ -75,12 +76,11 @@ def revoke_user_sessions(db: Session, user_id: int) -> None:
 
 
 def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
-    """Delete a single authentication session matching the raw cookie token."""
+    """Delete a single authentication session inside the current transaction."""
     if not raw_token:
         return
     token_digest = hash_session_token(raw_token)
     db.execute(delete(AuthSession).where(AuthSession.token_hash == token_digest))
-    db.commit()
 
 
 def build_auth_me_response(user: User) -> AuthMeResponse:

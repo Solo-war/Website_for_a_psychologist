@@ -9,18 +9,18 @@ vi.mock('@/api/client', () => ({
   abortSession: vi.fn(),
 }))
 
-const DEMO_SUBJECT = {
+const PATIENT_SUBJECT = {
   id: 1,
-  subject_code: 'demo-subject',
-  display_name: 'Демонстрационный испытуемый',
-  is_demo: true,
+  subject_code: 'SUBJ-patient1',
+  display_name: 'Пациент',
+  is_demo: false,
   is_archived: false,
 }
 
 function makeSession(status = 'in_progress', measurements = []) {
   return {
     session_code: 'SCH-runner1',
-    subject: DEMO_SUBJECT,
+    subject: PATIENT_SUBJECT,
     status,
     status_label: status === 'completed' ? 'Завершён' : 'В процессе',
     mode: 'standard_5x5',
@@ -40,7 +40,7 @@ describe('TestRunner behavior', () => {
   })
 
   it('wrong click locks abort without advancing expected number', async () => {
-    const wrapper = mount(TestRunner, { props: { subject: DEMO_SUBJECT } })
+    const wrapper = mount(TestRunner)
     await wrapper.get('[data-testid="start-test-btn"]').trigger('click')
     await flushPromises()
 
@@ -62,7 +62,7 @@ describe('TestRunner behavior', () => {
         makeSession('in_progress', [{ table_number: 1, duration_ms: 1500, errors_count: 0 }]),
       )
 
-    const wrapper = mount(TestRunner, { props: { subject: DEMO_SUBJECT } })
+    const wrapper = mount(TestRunner)
     await wrapper.get('[data-testid="start-test-btn"]').trigger('click')
     await flushPromises()
 
@@ -81,6 +81,43 @@ describe('TestRunner behavior', () => {
     expect(apiClient.recordTable).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-testid="current-table"]').text()).toContain('Таблица 2 из 5')
 
+    wrapper.unmount()
+  })
+
+  it('does not start a timer when session creation resolves after unmount', async () => {
+    let resolveSession
+    apiClient.createSession.mockReturnValueOnce(new Promise((resolve) => {
+      resolveSession = resolve
+    }))
+    const frame = vi.spyOn(window, 'requestAnimationFrame')
+    const wrapper = mount(TestRunner)
+    await wrapper.get('[data-testid="start-test-btn"]').trigger('click')
+    wrapper.unmount()
+    resolveSession(makeSession())
+    await flushPromises()
+    const calls = frame.mock.calls.length
+    frame.mockRestore()
+    expect(calls).toBe(0)
+  })
+
+  it('keeps the grid locked until a lost abort response has been retried', async () => {
+    apiClient.abortSession
+      .mockRejectedValueOnce(new Error('Connection reset'))
+      .mockResolvedValueOnce(makeSession('aborted'))
+    const wrapper = mount(TestRunner)
+    await wrapper.get('[data-testid="start-test-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="abort-test-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="test-action-error"]').text()).toContain('Connection reset')
+    expect(wrapper.get('[data-testid="cell-1"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="abort-test-btn"]').element.disabled).toBe(false)
+    await wrapper.get('[data-testid="abort-test-btn"]').trigger('click')
+    await flushPromises()
+    expect(apiClient.abortSession.mock.calls).toEqual([
+      ['SCH-runner1', 1], ['SCH-runner1', 1],
+    ])
+    expect(wrapper.emitted('session-finished')[0][0].status).toBe('aborted')
     wrapper.unmount()
   })
 })

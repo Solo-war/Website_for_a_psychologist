@@ -296,4 +296,56 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
 
     wrapper.unmount()
   })
+
+  it('keeps the newest summary when an earlier filter request finishes late', async () => {
+    let resolveOld
+    apiClient.getAdminProtocolsSummary.mockReturnValueOnce(new Promise((resolve) => {
+      resolveOld = resolve
+    }))
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+    apiClient.getAdminProtocolsSummary.mockResolvedValueOnce({
+      ...SUMMARY_ALL,
+      total: 1,
+      items: [SUMMARY_ALL.items[1]],
+      averages: { ...SUMMARY_ALL.averages, protocols_count: 1, avg_er: 24 },
+    })
+    await wrapper.get('[data-testid="summary-patient-filter"]').setValue('SUBJ-ivanov')
+    await flushPromises()
+    resolveOld(SUMMARY_ALL)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="avg-er"]').text()).toBe('24.00 с')
+    expect(wrapper.get('[data-testid="admin-summary-table"]').text()).not.toContain('Петров')
+    wrapper.unmount()
+  })
+
+  it('does not open a stale protocol detail after changing the summary filter', async () => {
+    let resolveDetail
+    apiClient.getAdminProtocol.mockReturnValueOnce(new Promise((resolve) => {
+      resolveDetail = resolve
+    }))
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="summary-open-protocol-btn"]')[1].trigger('click')
+    await wrapper.get('[data-testid="summary-patient-filter"]').setValue('SUBJ-petrov')
+    await flushPromises()
+    resolveDetail(DETAIL_PROTOCOL)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="admin-all-protocol-detail"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="admin-summary-table"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('lets the psychologist retry loading the patient filter independently of the summary', async () => {
+    apiClient.listAdminPatients.mockRejectedValueOnce(new Error('Ошибка списка пациентов'))
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="admin-summary-table"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="summary-patients-error"]').text()).toContain('Ошибка списка пациентов')
+    await wrapper.get('[data-testid="summary-patients-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="summary-patients-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="summary-patient-filter"]').findAll('option')).toHaveLength(3)
+    wrapper.unmount()
+  })
 })

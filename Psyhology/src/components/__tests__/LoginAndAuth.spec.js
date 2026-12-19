@@ -107,4 +107,18 @@ describe('Login and auth lifecycle in App', () => {
     expect(wrapper.find('[data-testid="login-view"]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('reports a failed server logout and allows retrying', async () => {
+    apiClient.getMe.mockResolvedValue(PATIENT_AUTH)
+    apiClient.logout.mockRejectedValueOnce(new Error('Сеть недоступна'))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('[data-testid="logout-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logout-error"]').text()).toContain('Сеть недоступна')
+    await wrapper.get('[data-testid="logout-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="login-view"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 })

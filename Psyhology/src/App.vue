@@ -13,6 +13,7 @@ const isCheckingAuth = ref(true)
 const authError = ref('')
 const authState = ref(null) // { user, subject } | null
 const isLoggingOut = ref(false)
+const logoutError = ref('')
 
 const activeTab = ref('test') // 'test' | 'history'
 const completedSession = ref(null)
@@ -28,6 +29,7 @@ const isPatient = computed(() => currentUser.value?.role === 'patient')
 const isAdmin = computed(() => currentUser.value?.role === 'admin')
 
 function clearSessionState() {
+  logoutError.value = ''
   authState.value = null
   completedSession.value = null
   activeTab.value = 'test'
@@ -67,12 +69,13 @@ function handleLoggedIn(payload) {
 async function handleLogout() {
   if (isLoggingOut.value) return
   isLoggingOut.value = true
+  logoutError.value = ''
   try {
     await logout()
-  } catch {
-    // Clear local session state even if network request fails.
-  } finally {
     clearSessionState()
+  } catch (err) {
+    logoutError.value = err?.message || 'Не удалось завершить сеанс. Повторите выход.'
+  } finally {
     isLoggingOut.value = false
   }
 }
@@ -81,9 +84,10 @@ function handleSessionFinished(session) {
   completedSession.value = session
 }
 
-function handleSessionSaved() {
-  if (completedSession.value) {
+function handleSessionSaved(sessionCode) {
+  if (completedSession.value?.session_code === sessionCode) {
     completedSession.value = { ...completedSession.value, is_saved: true }
+    if (activeTab.value === 'history') historyKey.value += 1
   }
 }
 
@@ -109,7 +113,7 @@ function openAdminPatientResults(subjectCode) {
 
 onMounted(() => {
   setUnauthorizedHandler(() => {
-    clearSessionState()
+    if (!isLoggingOut.value) clearSessionState()
   })
   checkAuth()
 })
@@ -197,6 +201,9 @@ onBeforeUnmount(() => {
     </header>
 
     <main class="main-content">
+      <div v-if="logoutError && currentUser" class="alert alert-error" role="alert" data-testid="logout-error">
+        {{ logoutError }}
+      </div>
       <section v-if="isCheckingAuth" class="card auth-loading" data-testid="auth-loading">
         Проверка сеанса…
       </section>
@@ -217,7 +224,9 @@ onBeforeUnmount(() => {
 
       <template v-else-if="isPatient">
         <ResultView
-          v-if="activeTab === 'test' && completedSession"
+          v-if="completedSession"
+          v-show="activeTab === 'test'"
+          :key="completedSession.session_code"
           :session="completedSession"
           @restart="handleRestartTest"
           @open-history="openHistory"
@@ -227,7 +236,6 @@ onBeforeUnmount(() => {
         <div v-if="!completedSession" v-show="activeTab === 'test'">
           <TestRunner
             :key="runnerKey"
-            :subject="currentSubject"
             @session-finished="handleSessionFinished"
           />
         </div>
