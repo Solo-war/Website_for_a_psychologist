@@ -7,3 +7,5 @@ pydantic-settings>=2.0
 alembic>=1.13
 pytest
 httpx
+reportlab>=4.0
+matplotlib>=3.8
