@@ -33,7 +33,7 @@ from app.auth_service import (
 from app.config import settings
 from app.db import get_db, init_db
 from app.errors import AppError, register_exception_handlers
-from app.models import SavedProtocol, TestSession, User
+from app.models import SavedProtocol, Subject, TestSession, User
 from app.schemas import (
     STATUS_LABELS,
     MAX_DB_OFFSET,
@@ -342,6 +342,27 @@ def patient_protocol_report(
     assert current_user.subject is not None
     protocol = get_saved_protocol(db, session_code, current_user.subject)
     pdf_bytes = generate_protocol_report(db, session_code, current_user.subject)
+    filename_utf8 = f"отчёт_{protocol.protocol_code}.pdf"
+    filename_ascii = f"report_{protocol.protocol_code}.pdf"
+    encoded = quote(filename_utf8.encode("utf-8"))
+    return StreamingResponse(
+        iter([pdf_bytes]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename_ascii}"; filename*=UTF-8\'\'{encoded}'
+        },
+    )
+
+
+@api_router.get("/admin/protocols/{session_code}/report")
+def admin_protocol_report(
+    session_code: str,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    protocol = get_admin_protocol(db, session_code)
+    subject = db.get(Subject, protocol.subject_id)
+    pdf_bytes = generate_protocol_report(db, session_code, subject)
     filename_utf8 = f"отчёт_{protocol.protocol_code}.pdf"
     filename_ascii = f"report_{protocol.protocol_code}.pdf"
     encoded = quote(filename_utf8.encode("utf-8"))
