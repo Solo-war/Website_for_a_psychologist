@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   getAdminProtocol,
   getAdminProtocolsSummary,
+  getProtocolReport,
   listAdminPatients,
 } from '@/api/client'
 import ProtocolPagination from '@/components/ProtocolPagination.vue'
@@ -187,6 +188,24 @@ async function openProtocol(sessionCode) {
   }
 }
 
+async function downloadReport() {
+  if (!selectedProtocol.value) return
+  detailError.value = ''
+  try {
+    const response = await getProtocolReport(selectedProtocol.value.session_code, true)
+    if (!response.ok) throw new Error('Не удалось получить отчёт')
+    const blob = await response.blob()
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `report_${selectedProtocol.value.protocol_code}.pdf`
+    a.click()
+    window.URL.revokeObjectURL(url)
+  } catch (err) {
+    detailError.value = err?.message || 'Не удалось сформировать отчёт.'
+  }
+}
+
 onMounted(() => {
   loadPatientsForFilter()
   loadSummary(true)
@@ -209,6 +228,14 @@ onMounted(() => {
             @click="selectedProtocol = null"
           >
             ← Назад ко всем результатам
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-testid="report-btn"
+            @click="downloadReport"
+          >
+            Сформировать отчёт
           </button>
           <span class="badge badge-completed">
             {{ selectedProtocol.status_label || 'Завершён' }}

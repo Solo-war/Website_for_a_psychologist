@@ -21,6 +21,7 @@ vi.mock('@/api/client', async (importOriginal) => {
     getAdminPatientProtocols: vi.fn(),
     getAdminProtocol: vi.fn(),
     getAdminProtocolsSummary: vi.fn(),
+    getProtocolReport: vi.fn(),
   }
 })
 
