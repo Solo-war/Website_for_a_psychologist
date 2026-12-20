@@ -4,6 +4,7 @@ import { getMe, logout, setUnauthorizedHandler } from '@/api/client'
 import AdminAllResultsView from '@/components/AdminAllResultsView.vue'
 import AdminPatientsView from '@/components/AdminPatientsView.vue'
 import AdminResultsView from '@/components/AdminResultsView.vue'
+import HelpView from '@/components/HelpView.vue'
 import HistoryView from '@/components/HistoryView.vue'
 import LoginView from '@/components/LoginView.vue'
 import ResultView from '@/components/ResultView.vue'
@@ -15,7 +16,7 @@ const authState = ref(null) // { user, subject } | null
 const isLoggingOut = ref(false)
 const logoutError = ref('')
 
-const activeTab = ref('test') // 'test' | 'history'
+const activeTab = ref('test') // 'test' | 'history' | 'help'
 const completedSession = ref(null)
 const runnerKey = ref(0)
 const historyKey = ref(0)
@@ -106,6 +107,10 @@ function openTestTab() {
   activeTab.value = 'test'
 }
 
+function openHelpTab() {
+  activeTab.value = 'help'
+}
+
 function openAdminPatientResults(subjectCode) {
   selectedAdminSubjectCode.value = subjectCode
   adminTab.value = 'results'
@@ -154,6 +159,15 @@ onBeforeUnmount(() => {
               @click="openHistory"
             >
               История тестирований
+            </button>
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ 'is-active': activeTab === 'help' }"
+              data-testid="nav-help"
+              @click="openHelpTab"
+            >
+              Справка
             </button>
           </nav>
 
@@ -244,6 +258,11 @@ onBeforeUnmount(() => {
           v-if="activeTab === 'history'"
           :key="historyKey"
           :subject="currentSubject"
+          @go-to-test="openTestTab"
+        />
+
+        <HelpView
+          v-if="activeTab === 'help'"
           @go-to-test="openTestTab"
         />
       </template>

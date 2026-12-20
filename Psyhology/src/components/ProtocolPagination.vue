@@ -11,13 +11,14 @@ const props = defineProps({
 const emit = defineEmits(['change'])
 
 watch(
-  () => [props.total, props.offset, props.limit],
-  ([total, offset, limit]) => {
-    if (!props.disabled && limit > 0 && offset > 0 && offset >= total) {
+  () => [props.total, props.offset, props.limit, props.disabled],
+  ([total, offset, limit, disabled]) => {
+    if (!disabled && limit > 0 && offset > 0 && offset >= total) {
       const lastOffset = Math.max(0, Math.floor((total - 1) / limit) * limit)
       emit('change', lastOffset)
     }
   },
+  { immediate: true },
 )
 </script>
 
