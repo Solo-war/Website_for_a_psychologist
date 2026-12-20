@@ -39,40 +39,28 @@ const later = computed(() => orderedPair.value[1])
 function buildTableMap(protocol) {
   const map = new Map()
   for (const item of protocol?.measurements || []) {
-    if (typeof item?.table_number === 'number') {
+    if (Number.isFinite(item?.table_number)) {
       map.set(item.table_number, item)
     }
   }
   return map
 }
 
+function asFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
 function formatIndex(value, unit = '') {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
-  return unit ? `${value.toFixed(2)} ${unit}` : value.toFixed(2)
+  const num = asFiniteNumber(value)
+  if (num === null) return '—'
+  return unit ? `${num.toFixed(2)} ${unit}` : num.toFixed(2)
 }
 
-function formatSignedSeconds(deltaMs) {
-  if (typeof deltaMs !== 'number' || !Number.isFinite(deltaMs)) return '—'
-  const prefix = deltaMs > 0 ? '+' : deltaMs < 0 ? '-' : ''
-  return `${prefix}${(Math.abs(deltaMs) / 1000).toFixed(2)} с`
-}
-
-function formatSignedInt(delta) {
-  if (typeof delta !== 'number' || !Number.isFinite(delta)) return '—'
-  const prefix = delta > 0 ? '+' : ''
-  return `${prefix}${delta}`
-}
-
-function formatSignedIndex(delta, unit = '') {
-  if (typeof delta !== 'number' || !Number.isFinite(delta)) return '—'
-  const prefix = delta > 0 ? '+' : delta < 0 ? '-' : ''
-  const num = `${prefix}${Math.abs(delta).toFixed(2)}`
-  return unit ? `${num} ${unit}` : num
-}
-
-function lowerIsBetterClass(delta) {
-  if (typeof delta !== 'number' || !Number.isFinite(delta) || delta === 0) return 'delta-neutral'
-  return delta < 0 ? 'delta-better' : 'delta-worse'
+function getBetterSideLower(valA, valB) {
+  const a = asFiniteNumber(valA)
+  const b = asFiniteNumber(valB)
+  if (a === null || b === null || a === b) return null
+  return a < b ? 'a' : 'b'
 }
 
 const rows = computed(() => {
@@ -81,28 +69,20 @@ const rows = computed(() => {
   const aTables = buildTableMap(a)
   const bTables = buildTableMap(b)
 
-  const aTotal = typeof a?.total_duration_ms === 'number' ? a.total_duration_ms : null
-  const bTotal = typeof b?.total_duration_ms === 'number' ? b.total_duration_ms : null
-  const totalDelta = aTotal !== null && bTotal !== null ? bTotal - aTotal : null
+  const aTotal = asFiniteNumber(a?.total_duration_ms)
+  const bTotal = asFiniteNumber(b?.total_duration_ms)
 
-  const aErrors = typeof a?.total_errors === 'number' ? a.total_errors : null
-  const bErrors = typeof b?.total_errors === 'number' ? b.total_errors : null
-  const errorsDelta = aErrors !== null && bErrors !== null ? bErrors - aErrors : null
+  const aErrors = asFiniteNumber(a?.total_errors)
+  const bErrors = asFiniteNumber(b?.total_errors)
 
-  const aEr = a?.indices?.available ? a.indices.er : null
-  const bEr = b?.indices?.available ? b.indices.er : null
-  const erDelta =
-    typeof aEr === 'number' && typeof bEr === 'number' ? Number((bEr - aEr).toFixed(2)) : null
+  const aEr = a?.indices?.available ? asFiniteNumber(a.indices.er) : null
+  const bEr = b?.indices?.available ? asFiniteNumber(b.indices.er) : null
 
-  const aVr = a?.indices?.available ? a.indices.vr : null
-  const bVr = b?.indices?.available ? b.indices.vr : null
-  const vrDelta =
-    typeof aVr === 'number' && typeof bVr === 'number' ? Number((bVr - aVr).toFixed(2)) : null
+  const aVr = a?.indices?.available ? asFiniteNumber(a.indices.vr) : null
+  const bVr = b?.indices?.available ? asFiniteNumber(b.indices.vr) : null
 
-  const aPu = a?.indices?.available ? a.indices.pu : null
-  const bPu = b?.indices?.available ? b.indices.pu : null
-  const puDelta =
-    typeof aPu === 'number' && typeof bPu === 'number' ? Number((bPu - aPu).toFixed(2)) : null
+  const aPu = a?.indices?.available ? asFiniteNumber(a.indices.pu) : null
+  const bPu = b?.indices?.available ? asFiniteNumber(b.indices.pu) : null
 
   const result = [
     {
@@ -111,8 +91,7 @@ const rows = computed(() => {
       label: 'Общее время',
       valA: formatSeconds(aTotal),
       valB: formatSeconds(bTotal),
-      delta: formatSignedSeconds(totalDelta),
-      deltaClass: lowerIsBetterClass(totalDelta),
+      betterSide: getBetterSideLower(aTotal, bTotal),
     },
     {
       key: 'total-errors',
@@ -120,8 +99,7 @@ const rows = computed(() => {
       label: 'Ошибки',
       valA: aErrors !== null ? String(aErrors) : '—',
       valB: bErrors !== null ? String(bErrors) : '—',
-      delta: formatSignedInt(errorsDelta),
-      deltaClass: lowerIsBetterClass(errorsDelta),
+      betterSide: getBetterSideLower(aErrors, bErrors),
     },
     {
       key: 'er',
@@ -129,8 +107,7 @@ const rows = computed(() => {
       label: 'ЭР (эффективность работы)',
       valA: formatIndex(aEr, 'с'),
       valB: formatIndex(bEr, 'с'),
-      delta: formatSignedIndex(erDelta, 'с'),
-      deltaClass: lowerIsBetterClass(erDelta),
+      betterSide: getBetterSideLower(aEr, bEr),
     },
     {
       key: 'vr',
@@ -138,8 +115,7 @@ const rows = computed(() => {
       label: 'ВР (врабатываемость)',
       valA: formatIndex(aVr),
       valB: formatIndex(bVr),
-      delta: formatSignedIndex(vrDelta),
-      deltaClass: 'delta-neutral',
+      betterSide: getBetterSideLower(aVr, bVr),
     },
     {
       key: 'pu',
@@ -147,17 +123,13 @@ const rows = computed(() => {
       label: 'ПУ (псих. устойчивость)',
       valA: formatIndex(aPu),
       valB: formatIndex(bPu),
-      delta: formatSignedIndex(puDelta),
-      deltaClass: 'delta-neutral',
+      betterSide: getBetterSideLower(aPu, bPu),
     },
   ]
 
   for (let tableNum = 1; tableNum <= 5; tableNum += 1) {
-    const mA = aTables.get(tableNum)
-    const mB = bTables.get(tableNum)
-    const dA = typeof mA?.duration_ms === 'number' ? mA.duration_ms : null
-    const dB = typeof mB?.duration_ms === 'number' ? mB.duration_ms : null
-    const dDelta = dA !== null && dB !== null ? dB - dA : null
+    const dA = asFiniteNumber(aTables.get(tableNum)?.duration_ms)
+    const dB = asFiniteNumber(bTables.get(tableNum)?.duration_ms)
 
     result.push({
       key: `table-${tableNum}`,
@@ -165,8 +137,7 @@ const rows = computed(() => {
       label: `Таблица ${tableNum}`,
       valA: formatSeconds(dA),
       valB: formatSeconds(dB),
-      delta: formatSignedSeconds(dDelta),
-      deltaClass: lowerIsBetterClass(dDelta),
+      betterSide: getBetterSideLower(dA, dB),
     })
   }
 
@@ -178,22 +149,22 @@ const barRows = computed(() => {
   const bTables = buildTableMap(later.value)
   const durations = []
   for (let tableNum = 1; tableNum <= 5; tableNum += 1) {
-    const dA = aTables.get(tableNum)?.duration_ms
-    const dB = bTables.get(tableNum)?.duration_ms
-    if (typeof dA === 'number' && Number.isFinite(dA)) durations.push(dA)
-    if (typeof dB === 'number' && Number.isFinite(dB)) durations.push(dB)
+    const dA = asFiniteNumber(aTables.get(tableNum)?.duration_ms)
+    const dB = asFiniteNumber(bTables.get(tableNum)?.duration_ms)
+    if (dA !== null) durations.push(dA)
+    if (dB !== null) durations.push(dB)
   }
   const maxMs = Math.max(1, ...durations)
 
   return [1, 2, 3, 4, 5].map((tableNum) => {
-    const dA = aTables.get(tableNum)?.duration_ms ?? null
-    const dB = bTables.get(tableNum)?.duration_ms ?? null
+    const dA = asFiniteNumber(aTables.get(tableNum)?.duration_ms)
+    const dB = asFiniteNumber(bTables.get(tableNum)?.duration_ms)
     return {
       tableNumber: tableNum,
       labelA: formatSeconds(dA),
       labelB: formatSeconds(dB),
-      pctA: typeof dA === 'number' ? Math.max(4, Math.round((dA / maxMs) * 100)) : 0,
-      pctB: typeof dB === 'number' ? Math.max(4, Math.round((dB / maxMs) * 100)) : 0,
+      pctA: dA !== null ? Math.max(4, Math.round((dA / maxMs) * 100)) : 0,
+      pctB: dB !== null ? Math.max(4, Math.round((dB / maxMs) * 100)) : 0,
     }
   })
 })
@@ -215,43 +186,54 @@ const barRows = computed(() => {
       </div>
     </div>
 
-    <div class="compare-cards-meta">
-      <div class="meta-box" data-testid="compare-header-a">
-        <span class="meta-badge meta-badge-a">Протокол A (ранний)</span>
-        <div class="meta-codes">
-          <span class="mono code-chip">{{ earlier.session_code }}</span>
-          <span class="mono code-chip">{{ earlier.protocol_code }}</span>
-        </div>
-        <div class="meta-date tabular-nums">{{ formatDateTime(earlier.tested_at || earlier.saved_at) }}</div>
-      </div>
-
-      <div class="meta-box" data-testid="compare-header-b">
-        <span class="meta-badge meta-badge-b">Протокол B (поздний)</span>
-        <div class="meta-codes">
-          <span class="mono code-chip">{{ later.session_code }}</span>
-          <span class="mono code-chip">{{ later.protocol_code }}</span>
-        </div>
-        <div class="meta-date tabular-nums">{{ formatDateTime(later.tested_at || later.saved_at) }}</div>
-      </div>
-    </div>
-
     <div class="compare-table-wrap">
       <table class="compare-table">
+        <colgroup>
+          <col class="col-label" />
+          <col class="col-value" />
+          <col class="col-value" />
+        </colgroup>
         <thead>
           <tr>
-            <th>Показатель</th>
-            <th>Протокол A</th>
-            <th>Протокол B</th>
-            <th>Разница (B − A)</th>
+            <th scope="col" class="th-label">Показатель</th>
+            <th scope="col" class="th-protocol" data-testid="compare-header-a">
+              <div class="meta-badge meta-badge-a">Протокол A (ранний)</div>
+              <div class="meta-codes">
+                <span class="mono code-chip">{{ earlier.session_code }}</span>
+                <span class="mono code-chip">{{ earlier.protocol_code }}</span>
+              </div>
+              <div class="meta-date tabular-nums">
+                {{ formatDateTime(earlier.tested_at || earlier.saved_at) }}
+              </div>
+            </th>
+            <th scope="col" class="th-protocol" data-testid="compare-header-b">
+              <div class="meta-badge meta-badge-b">Протокол B (поздний)</div>
+              <div class="meta-codes">
+                <span class="mono code-chip">{{ later.session_code }}</span>
+                <span class="mono code-chip">{{ later.protocol_code }}</span>
+              </div>
+              <div class="meta-date tabular-nums">
+                {{ formatDateTime(later.tested_at || later.saved_at) }}
+              </div>
+            </th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.key" :data-testid="row.testid">
-            <td>{{ row.label }}</td>
-            <td class="tabular-nums">{{ row.valA }}</td>
-            <td class="tabular-nums">{{ row.valB }}</td>
-            <td class="tabular-nums">
-              <span class="delta-pill" :class="row.deltaClass">{{ row.delta }}</span>
+            <td class="label-cell">{{ row.label }}</td>
+            <td
+              class="num-cell tabular-nums"
+              :class="{ 'cell-better': row.betterSide === 'a' }"
+              :data-testid="`compare-cell-a-${row.key}`"
+            >
+              {{ row.valA }}
+            </td>
+            <td
+              class="num-cell tabular-nums"
+              :class="{ 'cell-better': row.betterSide === 'b' }"
+              :data-testid="`compare-cell-b-${row.key}`"
+            >
+              {{ row.valB }}
             </td>
           </tr>
         </tbody>
@@ -305,25 +287,73 @@ const barRows = computed(() => {
   font-size: 1.25rem;
 }
 
-.compare-cards-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 0.85rem;
-}
-
-.meta-box {
-  padding: 0.85rem 1rem;
+.compare-table-wrap {
+  overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  background-color: var(--bg-subtle, #f8fafc);
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
+}
+
+.compare-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.94rem;
+}
+
+.col-label {
+  width: 40%;
+}
+
+.col-value {
+  width: 30%;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border-subtle);
+}
+
+.compare-table thead th {
+  background-color: var(--bg-subtle);
+  vertical-align: top;
+}
+
+.compare-table thead tr th {
+  border-top: none;
+}
+
+.compare-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.compare-table tr th:first-child,
+.compare-table tr td:first-child {
+  border-left: none;
+}
+
+.compare-table tr th:last-child,
+.compare-table tr td:last-child {
+  border-right: none;
+}
+
+.th-label {
+  text-align: left;
+  vertical-align: middle;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.th-protocol {
+  text-align: right;
+  font-weight: 400;
 }
 
 .meta-badge {
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: 0.82rem;
+  font-weight: 700;
+  margin-bottom: 0.35rem;
 }
 
 .meta-badge-a {
@@ -337,57 +367,30 @@ const barRows = computed(() => {
 .meta-codes {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  margin-bottom: 0.3rem;
 }
 
 .meta-date {
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
 }
 
-.compare-table-wrap {
-  overflow-x: auto;
-}
-
-.compare-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.92rem;
-}
-
-.compare-table th,
-.compare-table td {
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--border-subtle);
+.label-cell {
   text-align: left;
+  font-weight: 500;
 }
 
-.compare-table th {
-  font-weight: 600;
-  color: var(--text-muted);
+.num-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-.delta-pill {
-  display: inline-block;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  font-weight: 600;
-  font-size: 0.85rem;
-}
-
-.delta-better {
+.cell-better {
   background-color: #dcfce7;
   color: #166534;
-}
-
-.delta-worse {
-  background-color: #fee2e2;
-  color: #991b1b;
-}
-
-.delta-neutral {
-  background-color: #f1f5f9;
-  color: #475569;
+  font-weight: 700;
 }
 
 .compare-bars {
@@ -444,20 +447,6 @@ const barRows = computed(() => {
   gap: 0.3rem;
 }
 
-.btn-sm {
-  padding: 0.35rem 0.7rem;
-  font-size: 0.84rem;
-}
-
-.code-chip {
-  font-size: 0.8rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 6px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-}
-
 .bar-row {
   display: flex;
   align-items: center;
@@ -480,5 +469,19 @@ const barRows = computed(() => {
   color: var(--text-muted);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.btn-sm {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.84rem;
+}
+
+.code-chip {
+  font-size: 0.76rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
 }
 </style>

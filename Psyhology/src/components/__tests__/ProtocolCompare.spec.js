@@ -25,7 +25,7 @@ function makeProtocol(overrides = {}) {
 }
 
 describe('ProtocolCompare', () => {
-  it('orders protocols chronologically and computes B - A deltas', () => {
+  it('renders aligned 3-column table without delta column and highlights better values', () => {
     const earlier = makeProtocol({
       protocol_code: 'PRT-early',
       session_code: 'SCH-early',
@@ -43,7 +43,7 @@ describe('ProtocolCompare', () => {
       indices: { available: true, er: 21.04, vr: 0.98, pu: 1.01, reason: null },
       measurements: [
         { table_number: 1, duration_ms: 20600, errors_count: 0 },
-        { table_number: 2, duration_ms: 21000, errors_count: 1 },
+        { table_number: 2, duration_ms: 22100, errors_count: 1 }, // tie with earlier
         { table_number: 3, duration_ms: 21400, errors_count: 0 },
         { table_number: 4, duration_ms: 21250, errors_count: 1 },
         { table_number: 5, duration_ms: 20950, errors_count: 0 },
@@ -55,31 +55,36 @@ describe('ProtocolCompare', () => {
       props: { protocolA: later, protocolB: earlier },
     })
 
-    expect(wrapper.get('[data-testid="compare-header-a"]').text()).toContain('SCH-early')
-    expect(wrapper.get('[data-testid="compare-header-b"]').text()).toContain('SCH-late')
+    expect(wrapper.text()).not.toContain('Разница')
+    expect(wrapper.find('thead [data-testid="compare-header-a"]').text()).toContain('SCH-early')
+    expect(wrapper.find('thead [data-testid="compare-header-b"]').text()).toContain('SCH-late')
 
-    const totalRow = wrapper.get('[data-testid="compare-row-total-duration"]')
-    expect(totalRow.text()).toContain('117.60 с')
-    expect(totalRow.text()).toContain('105.20 с')
-    expect(totalRow.text()).toContain('-12.40 с')
-
-    const errRow = wrapper.get('[data-testid="compare-row-total-errors"]')
-    expect(errRow.text()).toContain('-2')
-
-    const erRow = wrapper.get('[data-testid="compare-row-er"]')
-    expect(erRow.text()).toContain('23.52 с')
-    expect(erRow.text()).toContain('21.04 с')
-    expect(erRow.text()).toContain('-2.48 с')
-
-    expect(wrapper.get('[data-testid="compare-row-vr"]').text()).toContain('-0.06')
-    expect(wrapper.get('[data-testid="compare-row-pu"]').text()).toContain('+0.02')
-    expect(wrapper.get('[data-testid="compare-row-table-1"]').text()).toContain('-3.75 с')
-    expect(wrapper.get('[data-testid="compare-row-total-duration"] .delta-pill').classes()).toContain(
-      'delta-better',
+    // Lower is better: total duration, errors, ER, tables
+    expect(wrapper.get('[data-testid="compare-cell-b-total-duration"]').classes()).toContain(
+      'cell-better',
     )
-    expect(wrapper.get('[data-testid="compare-row-vr"] .delta-pill').classes()).toContain(
-      'delta-neutral',
+    expect(wrapper.get('[data-testid="compare-cell-a-total-duration"]').classes()).not.toContain(
+      'cell-better',
     )
+    expect(wrapper.get('[data-testid="compare-cell-b-total-errors"]').classes()).toContain(
+      'cell-better',
+    )
+    expect(wrapper.get('[data-testid="compare-cell-b-er"]').classes()).toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-b-table-1"]').classes()).toContain('cell-better')
+
+    // Tie: table 2 (22100 == 22100) -> neither highlighted
+    expect(wrapper.get('[data-testid="compare-cell-a-table-2"]').classes()).not.toContain(
+      'cell-better',
+    )
+    expect(wrapper.get('[data-testid="compare-cell-b-table-2"]').classes()).not.toContain(
+      'cell-better',
+    )
+
+    // VR (0.98 < 1.04) highlights B; PU (0.99 < 1.01) highlights A
+    expect(wrapper.get('[data-testid="compare-cell-b-vr"]').classes()).toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-a-vr"]').classes()).not.toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-a-pu"]').classes()).toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-b-pu"]').classes()).not.toContain('cell-better')
   })
 
   it('orders deterministically by saved_at then session_code when tested_at is equal', () => {
@@ -100,7 +105,7 @@ describe('ProtocolCompare', () => {
     expect(wrapper.get('[data-testid="compare-header-b"]').text()).toContain('SCH-02')
   })
 
-  it('renders dashes without NaN when indices are unavailable or a table is missing', () => {
+  it('renders dashes without NaN or highlighting when indices are unavailable or a table is missing', () => {
     const a = makeProtocol({
       session_code: 'SCH-1',
       tested_at: '2026-12-10T10:00:00Z',
@@ -123,8 +128,13 @@ describe('ProtocolCompare', () => {
     })
 
     expect(wrapper.text()).not.toContain('NaN')
-    expect(wrapper.get('[data-testid="compare-row-er"]').text()).toContain('—')
-    expect(wrapper.get('[data-testid="compare-row-table-5"]').text()).toContain('—')
+    expect(wrapper.get('[data-testid="compare-cell-a-er"]').text()).toContain('—')
+    expect(wrapper.get('[data-testid="compare-cell-a-er"]').classes()).not.toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-b-er"]').classes()).not.toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-a-table-5"]').text()).toContain('—')
+    expect(wrapper.get('[data-testid="compare-cell-b-table-5"]').classes()).not.toContain(
+      'cell-better',
+    )
   })
 
   it('emits back when clicking back button', async () => {
