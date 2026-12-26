@@ -29,7 +29,11 @@ def _utcnow() -> datetime:
 
 
 class User(Base):
-    """Authenticated user account (`users`) for admin and patients."""
+    """Модель БД (SQLAlchemy): учётная запись пользователя (`users`).
+
+    Отвечает за хранение логина, хеша пароля, роли (`admin` или `patient`),
+    отображаемого имени и признака активности аккаунта.
+    """
 
     __tablename__ = "users"
     __table_args__ = (
@@ -56,7 +60,11 @@ class User(Base):
 
 
 class AuthSession(Base):
-    """Server-side cookie authentication session (`auth_sessions`)."""
+    """Модель БД (SQLAlchemy): серверная сессия аутентификации (`auth_sessions`).
+
+    Отвечает за хранение хеша cookie-токена, привязки к пользователю и времени
+    истечения сессии.
+    """
 
     __tablename__ = "auth_sessions"
 
@@ -74,7 +82,12 @@ class AuthSession(Base):
 
 
 class Subject(Base):
-    """Test subject entity (`subjects`)."""
+    """Модель БД (SQLAlchemy): профиль испытуемого (`subjects`).
+
+    Отвечает за хранение кода и имени испытуемого, связи с учётной записью
+    пользователя, признаков демо- и архивного профиля, а также связей с сессиями
+    и сохранёнными протоколами.
+    """
 
     __tablename__ = "subjects"
 
@@ -100,7 +113,12 @@ class Subject(Base):
 
 
 class TestSession(Base):
-    """Schulte test session entity (`test_sessions`)."""
+    """Модель БД (SQLAlchemy): сессия тестирования Шульте (`test_sessions`).
+
+    Отвечает за хранение кода сессии, статуса (`in_progress`, `completed`, `aborted`),
+    режима, зафиксированных условий проведения, временных меток и связи с замерами
+    по таблицам и итоговым протоколом.
+    """
 
     __tablename__ = "test_sessions"
     __table_args__ = (
@@ -136,7 +154,11 @@ class TestSession(Base):
 
 
 class SessionTableMeasurement(Base):
-    """Single table measurement inside a session (`session_table_measurements`)."""
+    """Модель БД (SQLAlchemy): замер по одной таблице Шульте (`session_table_measurements`).
+
+    Отвечает за хранение номера таблицы (1–5), времени прохождения в миллисекундах,
+    количества ошибок и времени завершения таблицы в рамках сессии.
+    """
 
     __tablename__ = "session_table_measurements"
     __table_args__ = (
@@ -163,7 +185,11 @@ class SessionTableMeasurement(Base):
 
 
 class SavedProtocol(Base):
-    """Saved completed test protocol in history (`saved_protocols`)."""
+    """Модель БД (SQLAlchemy): сохранённый протокол завершённого теста (`saved_protocols`).
+
+    Отвечает за хранение снимка условий, замеров по всем таблицам, суммарных показателей
+    времени и ошибок, рассчитанных индексов (ЭР, ВР, ПУ) и дат прохождения и сохранения.
+    """
 
     __tablename__ = "saved_protocols"
     __table_args__ = (

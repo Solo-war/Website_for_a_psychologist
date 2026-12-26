@@ -92,7 +92,7 @@ async function loadPatients() {
       selectedSubjectCode.value &&
       patients.value.some((p) => p.subject_code === selectedSubjectCode.value)
     ) {
-      // Keep current selection
+      // Сохраняем текущий выбор
     } else {
       selectedSubjectCode.value = patients.value[0]?.subject_code || ''
     }

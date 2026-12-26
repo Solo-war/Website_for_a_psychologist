@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="runner-container">
-    <!-- Intro screen -->
+    <!-- Экран введения -->
     <section v-if="stage === 'intro'" class="card intro-card" data-testid="test-intro">
       <div class="intro-header">
         <div>
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Active 5x5 grid screen -->
+    <!-- Активный экран сетки 5×5 -->
     <section v-else class="card active-card" data-testid="test-active">
       <div class="hud-bar">
         <div class="hud-metric">

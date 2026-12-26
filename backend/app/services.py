@@ -55,12 +55,12 @@ except Exception as exc:
 
 
 def utcnow() -> datetime:
-    """Return current UTC timestamp."""
+    """Возвращает текущую временную метку в часовом поясе UTC."""
     return datetime.now(timezone.utc)
 
 
 def ensure_utc(dt: datetime | None) -> datetime | None:
-    """Normalize naive or tz-aware datetime to UTC."""
+    """Приводит наивный или tz-aware datetime к часовому поясу UTC."""
     if dt is None:
         return None
     if dt.tzinfo is None:
@@ -71,7 +71,7 @@ def ensure_utc(dt: datetime | None) -> datetime | None:
 def compute_measurements_summary(
     measurements: list[SessionTableMeasurement],
 ) -> tuple[list[TableMeasurement], int, int]:
-    """Order measurements by table_number and compute total duration and errors."""
+    """Сортирует замеры по table_number и вычисляет суммарное время и число ошибок."""
     ordered = sorted(measurements, key=lambda item: item.table_number)
     items = [
         TableMeasurement(
@@ -87,7 +87,7 @@ def compute_measurements_summary(
 
 
 def compute_indices(measurements: list[TableMeasurement]) -> IndicesBlock:
-    """Compute classic Schulte ER, VR, PU indices from a completed 5-table series."""
+    """Рассчитывает классические индексы Шульте ЭР, ВР и ПУ по завершённой серии из 5 таблиц."""
     by_table = {item.table_number: item for item in measurements}
     if len(measurements) != 5 or set(by_table.keys()) != {1, 2, 3, 4, 5}:
         return IndicesBlock(
@@ -154,7 +154,7 @@ def _ensure_session_owner(session: TestSession, subject: Subject) -> None:
 
 
 def create_test_session(db: Session, subject: Subject) -> TestSession:
-    """Create a new in-progress Schulte test session for an active subject."""
+    """Создаёт новую активную сессию тестирования Шульте для активного испытуемого."""
     if subject.is_archived:
         raise AppError(
             409,
@@ -186,7 +186,7 @@ def record_session_table(
     subject: Subject,
     payload: RecordTableRequest,
 ) -> TestSession:
-    """Record a single completed table measurement and complete the session on table 5."""
+    """Записывает замер одной завершённой таблицы и завершает сессию после 5-й таблицы."""
     session = _load_session(db, session_code, for_update=True)
     if session is None:
         raise AppError(
@@ -196,7 +196,7 @@ def record_session_table(
         )
     _ensure_session_owner(session, subject)
 
-    # Reload measurements after acquiring the session lock to see concurrent commits.
+    # Перечитываем замеры после захвата блокировки сессии, чтобы увидеть параллельные коммиты.
     db.expire(session, ["measurements"])
     measurements = session.measurements
     latest = measurements[-1] if measurements else None
@@ -270,7 +270,7 @@ def abort_test_session(
     subject: Subject,
     payload: AbortSessionRequest | None = None,
 ) -> TestSession:
-    """Abort an in-progress test session."""
+    """Прерывает активную сессию тестирования."""
     session = _load_session(db, session_code, for_update=True)
     if session is None:
         raise AppError(
@@ -315,7 +315,7 @@ def abort_test_session(
 
 
 def get_test_session(db: Session, session_code: str, subject: Subject) -> TestSession:
-    """Return an existing test session owned by subject or raise SESSION_NOT_FOUND/FORBIDDEN."""
+    """Возвращает существующую сессию тестирования испытуемого или выбрасывает SESSION_NOT_FOUND/FORBIDDEN."""
     session = _load_session(db, session_code)
     if session is None:
         raise AppError(
@@ -332,7 +332,7 @@ def save_session_protocol(
     session_code: str,
     subject: Subject,
 ) -> tuple[bool, SavedProtocol]:
-    """Idempotently save a completed session into saved_protocols."""
+    """Идемпотентно сохраняет завершённую сессию в таблицу saved_protocols."""
     session = _load_session(db, session_code)
     if session is None:
         raise AppError(
@@ -395,8 +395,8 @@ def query_subject_protocols(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[SavedProtocol], int]:
-    """Return paginated saved protocols and total count for a subject_id ordered newest-first."""
-    # Count and page must use the same snapshot, including an empty page.
+    """Возвращает страницу сохранённых протоколов и их общее количество для subject_id (сначала новые)."""
+    # Подсчёт общего числа и выборка страницы должны выполняться в одном снимке, включая пустую страницу.
     total = (
         select(func.count(SavedProtocol.id).label("total"))
         .where(SavedProtocol.subject_id == subject_id)
@@ -427,12 +427,12 @@ def list_subject_protocols(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[SavedProtocol], int]:
-    """Return paginated saved protocols and total count for the authenticated patient."""
+    """Возвращает страницу сохранённых протоколов и их общее количество для авторизованного пациента."""
     return query_subject_protocols(db, subject.id, limit=limit, offset=offset)
 
 
 def get_saved_protocol(db: Session, session_code: str, subject: Subject) -> SavedProtocol:
-    """Return a saved protocol owned by subject or raise PROTOCOL_NOT_FOUND/FORBIDDEN."""
+    """Возвращает сохранённый протокол испытуемого или выбрасывает PROTOCOL_NOT_FOUND/FORBIDDEN."""
     protocol = _load_protocol(db, session_code)
     if protocol is None:
         raise AppError(
@@ -446,7 +446,7 @@ def get_saved_protocol(db: Session, session_code: str, subject: Subject) -> Save
 
 
 def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes:
-    """Generate a PDF report for a saved protocol and return it as bytes."""
+    """Формирует PDF-отчёт для сохранённого протокола и возвращает его в виде байтов."""
     buf = io.BytesIO()
     c = pdf_canvas.Canvas(buf, pagesize=A4)
     width, height = A4
@@ -468,12 +468,12 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
         c.line(margin, y, width - margin, y)
         y -= 5 * mm
 
-    # Header
+    # Заголовок
     c.setFont(_FONT_BOLD, 16)
     c.drawString(margin, y, "Отчёт по тестированию «Таблицы Шульте»")
     y -= 10 * mm
 
-    # Metadata
+    # Метаданные
     tested_at = ensure_utc(protocol.tested_at)
     saved_at = ensure_utc(protocol.saved_at)
     tested_at_str = f"{tested_at.strftime('%d.%m.%Y %H:%M')} UTC" if tested_at is not None else "—"
@@ -489,7 +489,7 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
     line(f"Сохранён: {saved_at_str}")
     y -= 3 * mm
 
-    # Conditions
+    # Условия прохождения
     section("Условия прохождения")
     cond = protocol.conditions or {}
     line(f"Режим: {cond.get('mode', '—')}")
@@ -501,7 +501,7 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
     line(f"Звук ошибки: {'Включён' if cond.get('sound_on_error') else 'Выключён'}")
     y -= 3 * mm
 
-    # Measurements table
+    # Таблица измерений
     section("Измерения по таблицам")
     sorted_measurements = sorted(
         protocol.measurements or [],
@@ -528,7 +528,7 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
     line(f"Итого ошибок: {protocol.total_errors}", dy=5 * mm)
     y -= 3 * mm
 
-    # Indices
+    # Индексы
     section("Психофизиологические индексы (ЭР, ВР, ПУ)")
     indices = compute_indices(
         [TableMeasurement.model_validate(item) for item in sorted_measurements]
@@ -541,7 +541,7 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
         line(f"Индексы недоступны: {indices.reason or 'недостаточно данных'}")
     y -= 5 * mm
 
-    # Chart (keep section header and chart together; guard against bottom overflow)
+    # График (удерживаем заголовок раздела и график вместе; защищаемся от выхода за нижнее поле)
     if sorted_measurements and y < margin + 66 * mm:
         c.showPage()
         y = height - margin

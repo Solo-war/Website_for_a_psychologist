@@ -13,7 +13,11 @@ logger = logging.getLogger(__name__)
 
 
 class AppError(Exception):
-    """Predictable domain/API error rendered in unified JSON format."""
+    """Класс: доменное исключение приложения для ошибок API.
+
+    Отвечает за перенос HTTP-статуса, машиночитаемого кода ошибки и сообщения
+    для формирования ответа в едином JSON-формате.
+    """
 
     def __init__(self, status_code: int, code: str, message: str) -> None:
         self.status_code = status_code
@@ -28,7 +32,7 @@ def error_response(
     message: str,
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
-    """Build a JSONResponse matching the contract error envelope."""
+    """Формирует JSONResponse в едином формате ошибки контракта API."""
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message}},
@@ -37,11 +41,11 @@ def error_response(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    """Register unified exception handlers on the FastAPI application."""
+    """Регистрирует единые обработчики исключений в приложении FastAPI."""
 
     @app.exception_handler(AppError)
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
-        # A late 401 must not expire a cookie issued by a subsequent login.
+        # Запоздалый ответ 401 не должен сбрасывать cookie, выданную последующим входом.
         return error_response(exc.status_code, exc.code, exc.message)
 
     @app.exception_handler(StarletteHTTPException)

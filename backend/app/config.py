@@ -11,7 +11,11 @@ from app.security import normalize_username
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
+    """Класс: конфигурация приложения, загружаемая из переменных окружения и `.env`.
+
+    Отвечает за хранение и валидацию параметров подключения к БД, CORS, повторных
+    попыток инициализации БД, учётных данных администратора и настроек cookie-сессий.
+    """
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -1,1 +1,1 @@
-"""Schulte Tables backend package."""
+"""Backend-пакет проекта «Таблицы Шульте»."""

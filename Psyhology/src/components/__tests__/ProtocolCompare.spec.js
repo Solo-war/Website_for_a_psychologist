@@ -148,4 +148,31 @@ describe('ProtocolCompare', () => {
     await wrapper.get('[data-testid="compare-back-btn"]').trigger('click')
     expect(wrapper.emitted('back')).toHaveLength(1)
   })
+
+  it('breaks ties by session_code, avoids highlighting equal VR/PU, and renders paired bars', () => {
+    const a = makeProtocol({
+      session_code: 'SCH-001',
+      tested_at: '2026-12-10T10:00:00Z',
+      saved_at: '2026-12-10T10:01:00Z',
+      indices: { available: true, er: 23.52, vr: 1.0, pu: 1.0, reason: null },
+    })
+    const b = makeProtocol({
+      session_code: 'SCH-002',
+      tested_at: '2026-12-10T10:00:00Z',
+      saved_at: '2026-12-10T10:01:00Z',
+      indices: { available: true, er: 23.52, vr: 1.0, pu: 1.0, reason: null },
+    })
+    const wrapper = mount(ProtocolCompare, { props: { protocolA: b, protocolB: a } })
+
+    expect(wrapper.get('[data-testid="compare-header-a"]').text()).toContain('SCH-001')
+    expect(wrapper.get('[data-testid="compare-header-b"]').text()).toContain('SCH-002')
+    expect(wrapper.get('[data-testid="compare-cell-a-vr"]').classes()).not.toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-b-vr"]').classes()).not.toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-a-pu"]').classes()).not.toContain('cell-better')
+    expect(wrapper.get('[data-testid="compare-cell-b-pu"]').classes()).not.toContain('cell-better')
+
+    const barFills = wrapper.findAll('.bar-fill')
+    expect(barFills).toHaveLength(10)
+    expect(barFills.some((el) => el.attributes('style')?.includes('width: 100%'))).toBe(true)
+  })
 })

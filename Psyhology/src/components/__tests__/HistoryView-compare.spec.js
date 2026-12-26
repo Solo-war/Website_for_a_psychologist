@@ -109,6 +109,10 @@ describe('HistoryView compare mode (UC-07)', () => {
     expect(wrapper.get('[data-testid="protocol-item-SCH-1"]').text()).toContain('Выбрано')
     expect(wrapper.get('[data-testid="protocol-item-SCH-3"]').text()).toContain('Выбрать')
 
+    await wrapper.get('[data-testid="compare-checkbox-SCH-1"]').setValue(false)
+    expect(cb3.attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-testid="compare-checkbox-SCH-1"]').setValue(true)
+
     await wrapper.get('[data-testid="compare-run-btn"]').trigger('click')
     await flushPromises()
 

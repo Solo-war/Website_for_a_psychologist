@@ -1,5 +1,6 @@
 /**
- * Structured API error matching the MVP backend error contract.
+ * Класс: структурированная ошибка API-клиента, соответствующая контракту ошибок backend.
+ * Отвечает за хранение сообщения, HTTP-статуса, кода ошибки и дополнительных деталей ответа.
  */
 export class ApiError extends Error {
   /**
@@ -19,7 +20,7 @@ let unauthorizedHandler = null
 let authVersion = 0
 
 /**
- * Registers a callback invoked when any authenticated API call returns HTTP 401.
+ * Регистрирует обработчик, вызываемый при ответе HTTP 401 от любого авторизованного API-запроса.
  * @param {(() => void) | null} fn
  */
 export function setUnauthorizedHandler(fn) {
@@ -39,8 +40,8 @@ function createNetworkError(err) {
 }
 
 /**
- * Performs an HTTP request against the `/api` backend with shared auth-version
- * tracking, 401 handling, and network error normalization.
+ * Выполняет HTTP-запрос к backend (`/api`) с общим отслеживанием версии авторизации,
+ * обработкой ответа 401 и нормализацией сетевых ошибок.
  *
  * @param {string} path
  * @param {RequestInit & { json?: unknown }} [options]
@@ -85,8 +86,8 @@ async function fetchWithAuth(path, options = {}) {
 }
 
 /**
- * Performs an HTTP request against the `/api` backend and parses JSON responses
- * (or returns the raw `Response` on 2xx when `responseType: 'response'`).
+ * Выполняет HTTP-запрос к backend (`/api`) и разбирает JSON-ответ
+ * (или возвращает сырой объект `Response` при статусе 2xx, если указано `responseType: 'response'`).
  *
  * @template T
  * @param {string} path
@@ -152,7 +153,7 @@ async function request(path, options = {}) {
 }
 
 /**
- * Checks backend and PostgreSQL health.
+ * Проверяет доступность backend и PostgreSQL.
  * @returns {Promise<{ status: string, database: string }>}
  */
 export function getHealth() {
@@ -160,7 +161,7 @@ export function getHealth() {
 }
 
 /**
- * Authenticates a user (patient or admin) with username and password.
+ * Аутентифицирует пользователя (пациента или администратора) по логину и паролю.
  * @param {string} username
  * @param {string} password
  */
@@ -173,7 +174,7 @@ export function login(username, password) {
 }
 
 /**
- * Logs out the current user and clears session cookie.
+ * Завершает сеанс текущего пользователя и очищает cookie сессии.
  */
 export function logout() {
   authVersion += 1
@@ -181,14 +182,14 @@ export function logout() {
 }
 
 /**
- * Fetches the currently authenticated user and optional linked subject.
+ * Запрашивает данные текущего авторизованного пользователя и связанного профиля испытуемого (если есть).
  */
 export function getMe() {
   return request('/api/auth/me', { method: 'GET' })
 }
 
 /**
- * Starts a new Schulte test session for the authenticated patient (UC-01).
+ * Запускает новую сессию тестирования Шульте для авторизованного пациента (UC-01).
  */
 export function createSession() {
   return request('/api/sessions', {
@@ -197,7 +198,7 @@ export function createSession() {
 }
 
 /**
- * Records a completed table measurement for an in-progress session (UC-01).
+ * Сохраняет замер завершённой таблицы для активной сессии (UC-01).
  * @param {string} sessionCode
  * @param {{ table_number: number, duration_ms: number, errors_count: number }} payload
  */
@@ -209,7 +210,7 @@ export function recordTable(sessionCode, payload) {
 }
 
 /**
- * Aborts an active test session before the first click in the current table (UC-01 A2).
+ * Прерывает активную сессию тестирования до первого нажатия в текущей таблице (UC-01 A2).
  * @param {string} sessionCode
  * @param {number} [currentTableNumber]
  */
@@ -223,7 +224,7 @@ export function abortSession(sessionCode, currentTableNumber) {
 }
 
 /**
- * Fetches an existing session by session_code (UC-02).
+ * Загружает существующую сессию по её коду session_code (UC-02).
  * @param {string} sessionCode
  */
 export function getSession(sessionCode) {
@@ -233,7 +234,7 @@ export function getSession(sessionCode) {
 }
 
 /**
- * Saves a completed session to protocol history idempotently (UC-03).
+ * Идемпотентно сохраняет завершённую сессию в историю протоколов (UC-03).
  * @param {string} sessionCode
  */
 export function saveProtocol(sessionCode) {
@@ -244,7 +245,7 @@ export function saveProtocol(sessionCode) {
 }
 
 /**
- * Fetches saved protocol summaries for the authenticated patient (UC-04).
+ * Загружает краткий список сохранённых протоколов для авторизованного пациента (UC-04).
  * @param {{ limit?: number, offset?: number }} [options]
  */
 export function getProtocols({ limit = 50, offset = 0 } = {}) {
@@ -258,7 +259,7 @@ export function getProtocols({ limit = 50, offset = 0 } = {}) {
 }
 
 /**
- * Fetches detailed saved protocol by session_code (UC-04).
+ * Загружает подробный сохранённый протокол по session_code (UC-04).
  * @param {string} sessionCode
  */
 export function getProtocol(sessionCode) {
@@ -268,7 +269,7 @@ export function getProtocol(sessionCode) {
 }
 
 /**
- * Lists patients for the psychologist admin cabinet (UC-08).
+ * Возвращает список пациентов для кабинета психолога (UC-08).
  * @param {{ includeArchived?: boolean, search?: string }} [options]
  */
 export function listAdminPatients({ includeArchived = true, search = '' } = {}) {
@@ -282,7 +283,7 @@ export function listAdminPatients({ includeArchived = true, search = '' } = {}) 
 }
 
 /**
- * Creates a patient account (UC-08).
+ * Создаёт учётную запись пациента (UC-08).
  * @param {{ display_name: string, username: string, password: string }} payload
  */
 export function createAdminPatient(payload) {
@@ -293,7 +294,7 @@ export function createAdminPatient(payload) {
 }
 
 /**
- * Updates patient display_name and/or username (UC-08).
+ * Обновляет display_name и/или username пациента (UC-08).
  * @param {string} subjectCode
  * @param {{ display_name?: string, username?: string }} payload
  */
@@ -305,7 +306,7 @@ export function updateAdminPatient(subjectCode, payload) {
 }
 
 /**
- * Resets a patient's password and revokes active sessions (UC-08).
+ * Сбрасывает пароль пациента и отзывает его активные сессии (UC-08).
  * @param {string} subjectCode
  * @param {string} password
  */
@@ -317,7 +318,7 @@ export function resetAdminPatientPassword(subjectCode, password) {
 }
 
 /**
- * Archives or restores a patient account (UC-08).
+ * Архивирует или восстанавливает учётную запись пациента (UC-08).
  * @param {string} subjectCode
  * @param {boolean} isArchived
  */
@@ -329,7 +330,7 @@ export function setAdminPatientArchived(subjectCode, isArchived) {
 }
 
 /**
- * Fetches saved protocols of a chosen patient for psychologist review (UC-09).
+ * Загружает сохранённые протоколы выбранного пациента для просмотра психологом (UC-09).
  * @param {string} subjectCode
  * @param {{ limit?: number, offset?: number }} [options]
  */
@@ -345,7 +346,7 @@ export function getAdminPatientProtocols(subjectCode, { limit = 50, offset = 0 }
 }
 
 /**
- * Fetches detailed saved protocol by session_code for psychologist review (UC-09).
+ * Загружает подробный сохранённый протокол по session_code для просмотра психологом (UC-09).
  * @param {string} sessionCode
  */
 export function getAdminProtocol(sessionCode) {
@@ -355,7 +356,7 @@ export function getAdminProtocol(sessionCode) {
 }
 
 /**
- * Fetches cross-patient saved protocol summary and filtered averages for psychologist review.
+ * Загружает сводку сохранённых протоколов по всем пациентам и средние показатели по фильтру для психолога.
  * @param {{ subjectCode?: string, dateFrom?: string, dateTo?: string, includeArchived?: boolean, limit?: number, offset?: number }} [options]
  */
 export function getAdminProtocolsSummary({
@@ -386,10 +387,10 @@ export function getAdminProtocolsSummary({
 }
 
 /**
- * Fetches a protocol PDF report for download.
+ * Запрашивает PDF-отчёт протокола для скачивания.
  * @param {string} sessionCode
  * @param {boolean} [isAdmin=false]
- * @returns {Promise<Response>} HTTP response with application/pdf body
+ * @returns {Promise<Response>} HTTP-ответ с телом application/pdf
  */
 export function getProtocolReport(sessionCode, isAdmin = false) {
   const path = isAdmin

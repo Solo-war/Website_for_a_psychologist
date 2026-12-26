@@ -1,8 +1,8 @@
 import { getProtocolReport } from '@/api/client'
 
 /**
- * Extracts the download filename from a `Content-Disposition` header,
- * supporting both RFC 5987 `filename*=UTF-8''...` and `filename="..."`.
+ * Извлекает имя скачиваемого файла из заголовка `Content-Disposition`,
+ * поддерживая форматы RFC 5987 `filename*=UTF-8''...` и `filename="..."`.
  *
  * @param {string} contentDisposition
  * @param {string} fallbackFilename
@@ -20,7 +20,7 @@ function extractFilename(contentDisposition, fallbackFilename) {
       try {
         return decodeURIComponent(raw)
       } catch {
-        return raw
+        // Игнорируем некорректный UTF-8 процентный формат и пробуем fallback
       }
     }
   }
@@ -39,7 +39,7 @@ function extractFilename(contentDisposition, fallbackFilename) {
 }
 
 /**
- * Fetches a protocol PDF report and triggers a browser file download.
+ * Загружает PDF-отчёт протокола и инициирует скачивание файла в браузере.
  *
  * @param {{ sessionCode: string, isAdmin?: boolean, protocolCode?: string }} options
  * @returns {Promise<void>}

@@ -56,7 +56,7 @@ function formatIndexValue(value, suffix = '') {
 
 <template>
   <div class="summary-stack">
-    <!-- Conditions summary -->
+    <!-- Сводка условий -->
     <section class="summary-section" aria-labelledby="conditions-heading">
       <h3 id="conditions-heading" class="section-title">Условия прохождения</h3>
       <dl class="conditions-grid" data-testid="conditions-summary">
@@ -67,7 +67,7 @@ function formatIndexValue(value, suffix = '') {
       </dl>
     </section>
 
-    <!-- Measurements table -->
+    <!-- Таблица измерений -->
     <section class="summary-section" aria-labelledby="measurements-heading">
       <div class="section-header-row">
         <h3 id="measurements-heading" class="section-title">Измерения по таблицам</h3>
@@ -111,13 +111,13 @@ function formatIndexValue(value, suffix = '') {
       </div>
     </section>
 
-    <!-- SVG Bar Chart -->
+    <!-- Столбчатый SVG-график -->
     <section class="summary-section" aria-labelledby="chart-heading">
       <h3 id="chart-heading" class="section-title">График времени по таблицам</h3>
       <TimeBarChart :measurements="sortedMeasurements" />
     </section>
 
-    <!-- Indices block (ЭР, ВР, ПУ) -->
+    <!-- Блок индексов (ЭР, ВР, ПУ) -->
     <section class="summary-section indices-card" data-testid="indices-block" aria-labelledby="indices-heading">
       <div class="indices-header">
         <h3 id="indices-heading" class="section-title">Психофизиологические индексы (ЭР, ВР, ПУ)</h3>

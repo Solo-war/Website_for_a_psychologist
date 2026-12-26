@@ -22,7 +22,7 @@ const emit = defineEmits(['go-to-test'])
       </button>
     </div>
 
-    <!-- 1. About -->
+    <!-- 1. О методике -->
     <section class="help-section">
       <h3 class="help-section-title">1. О методике «Таблицы Шульте»</h3>
       <p>
@@ -32,7 +32,7 @@ const emit = defineEmits(['go-to-test'])
       </p>
     </section>
 
-    <!-- 2. Rules & measurement -->
+    <!-- 2. Правила и измерение -->
     <section class="help-section">
       <h3 class="help-section-title">2. Как проходит измерение и правила</h3>
       <ul class="help-list">
@@ -65,7 +65,7 @@ const emit = defineEmits(['go-to-test'])
       </ul>
     </section>
 
-    <!-- 3. Formulas -->
+    <!-- 3. Формулы -->
     <section class="help-section" data-testid="help-formulas">
       <h3 class="help-section-title">3. Формулы расчёта показателей</h3>
       <div class="formula-grid">
@@ -105,7 +105,7 @@ const emit = defineEmits(['go-to-test'])
       </p>
     </section>
 
-    <!-- 4. Worked example -->
+    <!-- 4. Пример расчёта -->
     <section class="help-section" data-testid="help-example">
       <h3 class="help-section-title">4. Пример расчёта</h3>
       <div class="example-box">
@@ -124,7 +124,7 @@ const emit = defineEmits(['go-to-test'])
       </div>
     </section>
 
-    <!-- 5. Interpretation -->
+    <!-- 5. Интерпретация -->
     <section class="help-section" data-testid="help-interpretation">
       <h3 class="help-section-title">5. Как читать значения</h3>
       <div class="table-wrap">
@@ -171,7 +171,7 @@ const emit = defineEmits(['go-to-test'])
       </div>
     </section>
 
-    <!-- 6. Disclaimer -->
+    <!-- 6. Предупреждение -->
     <div class="alert alert-warning" role="note" data-testid="help-disclaimer">
       <span>
         <strong>Важно:</strong> результаты тестирования и рассчитанные индексы носят справочный

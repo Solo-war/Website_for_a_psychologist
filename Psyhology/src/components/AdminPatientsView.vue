@@ -300,7 +300,7 @@ watch(() => props.active, (active) => {
         </button>
       </div>
 
-      <!-- Newly issued credentials box -->
+      <!-- Карточка выданных учётных данных -->
       <div
         v-if="issuedCredentials"
         class="credentials-card"
@@ -339,7 +339,7 @@ watch(() => props.active, (active) => {
         <p v-if="copyFeedback" class="copy-feedback">{{ copyFeedback }}</p>
       </div>
 
-      <!-- Create patient form -->
+      <!-- Форма создания пациента -->
       <form
         v-if="showCreateForm"
         class="subpanel-form"
@@ -419,7 +419,7 @@ watch(() => props.active, (active) => {
         </div>
       </form>
 
-      <!-- Filters -->
+      <!-- Фильтры -->
       <div class="toolbar">
         <input
           v-model="searchQuery"
@@ -537,7 +537,7 @@ watch(() => props.active, (active) => {
             </button>
           </div>
 
-          <!-- Inline edit form -->
+          <!-- Встроенная форма редактирования -->
           <form
             v-if="editingCode === patient.subject_code"
             class="inline-form"
@@ -581,7 +581,7 @@ watch(() => props.active, (active) => {
             </div>
           </form>
 
-          <!-- Inline password reset form -->
+          <!-- Встроенная форма сброса пароля -->
           <form
             v-if="resettingCode === patient.subject_code"
             class="inline-form"

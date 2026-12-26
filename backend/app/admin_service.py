@@ -67,7 +67,7 @@ def list_patients(
     include_archived: bool = True,
     search: str | None = None,
 ) -> list[AdminPatientItem]:
-    """List non-demo patients ordered active-first, then newest-first."""
+    """Возвращает список не-демо пациентов: сначала активные, затем по убыванию даты создания."""
     counts_subq = (
         select(
             SavedProtocol.subject_id.label("subject_id"),
@@ -124,7 +124,7 @@ def list_patients(
 
 
 def create_patient(db: Session, payload: AdminPatientCreateRequest) -> AdminPatientItem:
-    """Create a patient User and linked Subject in one transaction."""
+    """Создаёт учётную запись пациента (User) и связанный профиль Subject в одной транзакции."""
     existing_user = db.scalar(select(User).where(User.username == payload.username))
     if existing_user is not None:
         raise AppError(
@@ -170,7 +170,7 @@ def update_patient(
     subject_code: str,
     payload: AdminPatientUpdateRequest,
 ) -> AdminPatientItem:
-    """Update patient display_name and/or username."""
+    """Обновляет display_name и/или username пациента."""
     subject = _load_non_demo_subject(db, subject_code)
 
     if payload.username is not None:
@@ -214,7 +214,7 @@ def update_patient(
 
 
 def reset_patient_password(db: Session, subject_code: str, new_password: str) -> None:
-    """Reset a patient's password and immediately revoke all active auth sessions."""
+    """Сбрасывает пароль пациента и немедленно отзывает все активные сессии аутентификации."""
     subject = _load_non_demo_subject(db, subject_code)
     if subject.user is None:
         raise AppError(
@@ -224,7 +224,7 @@ def reset_patient_password(db: Session, subject_code: str, new_password: str) ->
         )
 
     subject.user.password_hash = hash_password(new_password)
-    # Lock the updated user before revoking sessions, including concurrent logins.
+    # Блокируем обновлённого пользователя перед отзывом сессий, включая параллельные входы.
     db.flush()
     revoke_user_sessions(db, subject.user.id)
     db.commit()
@@ -235,7 +235,7 @@ def set_patient_archived(
     subject_code: str,
     is_archived: bool,
 ) -> AdminPatientItem:
-    """Archive or restore a patient account, revoking sessions on archival."""
+    """Архивирует или восстанавливает учётную запись пациента; при архивации отзывает сессии."""
     subject = _load_non_demo_subject(db, subject_code)
     if subject.user is None:
         raise AppError(
@@ -262,14 +262,14 @@ def list_patient_protocols(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[Subject, list[SavedProtocol], int]:
-    """List saved protocols of any non-demo patient (active or archived) for psychologist."""
+    """Возвращает сохранённые протоколы любого не-демо пациента (активного или архивного) для психолога."""
     subject = _load_non_demo_subject(db, subject_code)
     protocols, total = query_subject_protocols(db, subject.id, limit=limit, offset=offset)
     return subject, protocols, total
 
 
 def get_admin_protocol(db: Session, session_code: str) -> SavedProtocol:
-    """Return a saved protocol for any non-demo patient for psychologist viewing."""
+    """Возвращает сохранённый протокол любого не-демо пациента для просмотра психологом."""
     stmt = (
         select(SavedProtocol)
         .options(joinedload(SavedProtocol.subject))
@@ -301,7 +301,7 @@ def get_admin_protocols_summary(
     limit: int = 50,
     offset: int = 0,
 ) -> AdminProtocolSummaryResponse:
-    """Return cross-patient saved protocol list with server-computed averages across all matches."""
+    """Возвращает сводный список сохранённых протоколов по всем пациентам с расчётом средних значений на сервере по всей выборке."""
     if date_from is not None and date_to is not None and date_from > date_to:
         raise AppError(
             422,

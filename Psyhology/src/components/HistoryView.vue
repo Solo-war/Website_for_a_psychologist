@@ -123,14 +123,6 @@ function toggleCompareSelection(sessionCode) {
   selectedCompareCodes.value = [...selectedCompareCodes.value, sessionCode]
 }
 
-function handleRowClick(sessionCode) {
-  if (isCompareMode.value) {
-    toggleCompareSelection(sessionCode)
-  } else {
-    openProtocol(sessionCode)
-  }
-}
-
 async function runCompare() {
   if (selectedCompareCodes.value.length !== 2 || isLoadingCompare.value) return
   const requestId = ++compareRequestId
@@ -190,7 +182,7 @@ onMounted(() => {
 
 <template>
   <div class="history-container">
-    <!-- Compare View -->
+    <!-- Экран сравнения -->
     <ProtocolCompare
       v-if="comparedProtocols"
       :protocol-a="comparedProtocols[0]"
@@ -198,7 +190,7 @@ onMounted(() => {
       @back="closeCompare"
     />
 
-    <!-- Detail View -->
+    <!-- Экран просмотра протокола -->
     <section
       v-else-if="selectedProtocol"
       class="card detail-card"
@@ -272,7 +264,7 @@ onMounted(() => {
       />
     </section>
 
-    <!-- List View -->
+    <!-- Экран списка -->
     <section v-else class="card list-card" data-testid="history-view">
       <div class="list-header">
         <div>
@@ -335,7 +327,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Detail load error banner (keeps list visible so user can pick another item) -->
+      <!-- Баннер ошибки загрузки протокола (список остаётся видимым, чтобы можно было выбрать другой) -->
       <div
         v-if="detailError"
         class="alert alert-error"
@@ -348,12 +340,12 @@ onMounted(() => {
         </button>
       </div>
 
-      <!-- List loading state -->
+      <!-- Состояние загрузки списка -->
       <div v-if="isLoadingList" class="state-box" data-testid="history-loading">
         Загрузка списка сохранённых протоколов…
       </div>
 
-      <!-- List error state (UC-04 A2) -->
+      <!-- Состояние ошибки списка (UC-04 A2) -->
       <div v-else-if="listError" class="alert alert-error" role="alert" data-testid="history-error">
         <span>{{ listError }}</span>
         <button
@@ -366,7 +358,7 @@ onMounted(() => {
         </button>
       </div>
 
-      <!-- Empty state (UC-04 A1) -->
+      <!-- Пустое состояние (UC-04 A1) -->
       <div v-else-if="items.length === 0" class="state-box empty-state" data-testid="history-empty">
         <p class="empty-title">История пуста</p>
         <p class="empty-subtitle">
@@ -378,7 +370,7 @@ onMounted(() => {
         </button>
       </div>
 
-      <!-- Saved protocols list -->
+      <!-- Список сохранённых протоколов -->
       <div v-else class="protocol-list" data-testid="history-list">
         <template v-for="item in items" :key="item.session_code">
           <label
@@ -471,7 +463,7 @@ onMounted(() => {
         :offset="offset"
         :limit="PAGE_LIMIT"
         :total="total"
-        :disabled="isLoadingDetail"
+        :disabled="isLoadingDetail || isLoadingCompare"
         @change="loadProtocols"
       />
     </section>

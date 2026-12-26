@@ -1,5 +1,5 @@
 /**
- * Formats milliseconds as seconds with two decimal places (e.g. "24.35 с").
+ * Форматирует миллисекунды в секунды с двумя знаками после запятой (например, "24.35 с").
  * @param {number | null | undefined} durationMs
  * @returns {string}
  */
@@ -11,7 +11,7 @@ export function formatSeconds(durationMs) {
 }
 
 /**
- * Formats an ISO timestamp string into Russian locale date and time.
+ * Форматирует строку ISO-даты и времени в российскую локаль.
  * @param {string | null | undefined} isoValue
  * @param {string} [timeZone]
  * @returns {string}
@@ -51,7 +51,7 @@ const CONTRAST_LABELS = {
 }
 
 /**
- * Converts TestConditions object into human-readable Russian summary entries.
+ * Преобразует объект условий TestConditions в список читаемых пар «метка — значение» на русском языке.
  * @param {Record<string, unknown> | null | undefined} conditions
  * @returns {Array<{ key: string, label: string, value: string }>}
  */
@@ -98,7 +98,7 @@ export function formatConditionsList(conditions) {
 }
 
 /**
- * Returns a new shuffled array of integers 1..count using Fisher-Yates.
+ * Возвращает новый перемешанный массив целых чисел от 1 до count (алгоритм Фишера — Йетса).
  * @param {number} [count]
  * @returns {number[]}
  */

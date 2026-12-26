@@ -19,7 +19,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 class Base(DeclarativeBase):
-    """Base declarative class for SQLAlchemy ORM models."""
+    """Класс: базовый декларативный класс для всех ORM-моделей SQLAlchemy.
+
+    Отвечает за объединение метаданных таблиц и наследование механизма маппинга
+    моделей базы данных проекта.
+    """
 
 
 def _build_engine_kwargs(database_url: str) -> dict[str, Any]:
@@ -46,7 +50,7 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expi
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Yield a database session per request."""
+    """Выдаёт сессию базы данных на один запрос."""
     db = SessionLocal()
     try:
         yield db
@@ -79,7 +83,7 @@ def _raise_if_admin_username_conflicts(
 
 
 def sync_admin_user(db: Session) -> User:
-    """Ensure the single admin account exists and matches configured env credentials."""
+    """Гарантирует наличие единственной учётной записи администратора и её соответствие переменным окружения."""
     from app.models import AuthSession, User
 
     target_username = normalize_username(settings.ADMIN_USERNAME)
@@ -140,7 +144,7 @@ def init_db(
     max_retries: int | None = None,
     retry_delay: float | None = None,
 ) -> None:
-    """Wait for database readiness, create tables in SQLite tests, and sync single admin."""
+    """Ожидает готовность БД, создаёт таблицы в SQLite-тестах и синхронизирует учётную запись администратора."""
     from app.models import AuthSession
 
     retries = settings.DB_INIT_MAX_RETRIES if max_retries is None else max_retries

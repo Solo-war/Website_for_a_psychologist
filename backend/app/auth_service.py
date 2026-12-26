@@ -25,7 +25,7 @@ _DUMMY_PASSWORD_HASH = hash_password("dummy-password-for-timing-mitigation")
 
 
 def authenticate_user(db: Session, username: str, password: str) -> User:
-    """Validate login credentials and active status, returning the User."""
+    """Проверяет учётные данные для входа и активность аккаунта, возвращая объект User."""
     normalized = normalize_username(username)
     if not normalized:
         verify_password(password, _DUMMY_PASSWORD_HASH)
@@ -45,8 +45,8 @@ def authenticate_user(db: Session, username: str, password: str) -> User:
     if not verify_password(password, verified_hash):
         raise AppError(401, "INVALID_CREDENTIALS", "Неверный логин или пароль.")
 
-    # Acquire the row lock only after CPU-heavy scrypt verification so login
-    # still serializes with concurrent password reset / archival on PostgreSQL.
+    # Берём блокировку строки только после ресурсоёмкой проверки scrypt, чтобы вход
+    # по-прежнему сериализовался с параллельным сбросом пароля или архивацией в PostgreSQL.
     locked_stmt = (
         select(User)
         .options(joinedload(User.subject))
@@ -93,7 +93,7 @@ def authenticate_user(db: Session, username: str, password: str) -> User:
 
 
 def create_auth_session(db: Session, user: User) -> tuple[str, AuthSession]:
-    """Create a new server-side auth session and return (raw_token, AuthSession)."""
+    """Создаёт новую серверную сессию аутентификации и возвращает кортеж (raw_token, AuthSession)."""
     raw_token = generate_session_token()
     now = utcnow()
     db.execute(delete(AuthSession).where(
@@ -113,12 +113,12 @@ def create_auth_session(db: Session, user: User) -> tuple[str, AuthSession]:
 
 
 def revoke_user_sessions(db: Session, user_id: int) -> None:
-    """Delete all active authentication sessions for a user inside current transaction."""
+    """Удаляет все активные сессии аутентификации пользователя в рамках текущей транзакции."""
     db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
 
 
 def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
-    """Delete a single authentication session inside the current transaction."""
+    """Удаляет одну сессию аутентификации по токену в рамках текущей транзакции."""
     if not raw_token:
         return
     token_digest = hash_session_token(raw_token)
@@ -126,7 +126,7 @@ def revoke_session_by_token(db: Session, raw_token: str | None) -> None:
 
 
 def build_auth_me_response(user: User) -> AuthMeResponse:
-    """Serialize User and optional linked Subject into AuthMeResponse."""
+    """Сериализует User и необязательный связанный Subject в AuthMeResponse."""
     subject_payload = (
         SubjectResponse.model_validate(user.subject)
         if user.role == "patient" and user.subject is not None
@@ -139,13 +139,13 @@ def build_auth_me_response(user: User) -> AuthMeResponse:
 
 
 def _delete_auth_session_by_id(db: Session, auth_session_id: int) -> None:
-    """Idempotently delete a single AuthSession row without ORM rowcount hazard."""
+    """Идемпотентно удаляет одну запись AuthSession без риска ошибок ORM при проверке rowcount."""
     db.execute(delete(AuthSession).where(AuthSession.id == auth_session_id))
     db.commit()
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    """Resolve the current authenticated active user from the session cookie."""
+    """Определяет текущего авторизованного активного пользователя по cookie сессии."""
     raw_token = request.cookies.get(settings.COOKIE_NAME)
     if not raw_token:
         raise AppError(401, "UNAUTHENTICATED", "Требуется вход в систему.")
@@ -180,7 +180,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 def require_patient(current_user: User = Depends(get_current_user)) -> User:
-    """Ensure the authenticated user has role 'patient' with an active subject."""
+    """Проверяет, что авторизованный пользователь имеет роль 'patient' и активный профиль испытуемого."""
     if current_user.role != "patient" or current_user.subject is None:
         raise AppError(
             403,
@@ -191,7 +191,7 @@ def require_patient(current_user: User = Depends(get_current_user)) -> User:
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Ensure the authenticated user has role 'admin'."""
+    """Проверяет, что авторизованный пользователь имеет роль 'admin'."""
     if current_user.role != "admin":
         raise AppError(
             403,

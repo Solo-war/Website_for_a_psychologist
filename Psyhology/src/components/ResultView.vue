@@ -48,7 +48,7 @@ async function handleSave() {
 
 <template>
   <section class="card result-card" data-testid="result-view">
-    <!-- Header -->
+    <!-- Заголовок -->
     <div class="result-header">
       <div class="result-title-group">
         <div class="status-row">
@@ -83,7 +83,7 @@ async function handleSave() {
       </div>
     </div>
 
-    <!-- Save / Aborted notice block (UC-03) -->
+    <!-- Блок сохранения / уведомления о прерывании (UC-03) -->
     <div v-if="isCompleted" class="save-panel" data-testid="save-panel">
       <div v-if="isSaved" class="alert alert-success" role="status" data-testid="save-confirmation">
         <div class="save-confirmation-text">
@@ -138,7 +138,7 @@ async function handleSave() {
       </span>
     </div>
 
-    <!-- Measurements, chart, conditions, indices -->
+    <!-- Измерения, график, условия и индексы -->
     <ProtocolSummary
       :conditions="session.conditions"
       :measurements="session.measurements"

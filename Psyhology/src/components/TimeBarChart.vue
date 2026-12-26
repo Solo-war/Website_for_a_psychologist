@@ -25,7 +25,7 @@ const maxDurationMs = computed(() => {
     (max, item) => Math.max(max, Number(item.duration_ms) || 0),
     0,
   )
-  // Ensure a clean non-zero scale even for very fast tests.
+  // Обеспечиваем аккуратную ненулевую шкалу даже для очень быстрых тестов.
   const padded = Math.max(peak * 1.18, 1000)
   const seconds = padded / 1000
   const niceStep = seconds <= 10 ? 2 : seconds <= 30 ? 5 : seconds <= 60 ? 10 : 20
@@ -91,7 +91,7 @@ const bars = computed(() => {
       role="img"
       aria-label="График времени прохождения таблиц Шульте"
     >
-      <!-- Horizontal gridlines & Y labels -->
+      <!-- Горизонтальные линии сетки и подписи оси Y -->
       <g v-for="(tick, idx) in yTicks" :key="idx">
         <line
           :x1="PADDING.left"
@@ -110,7 +110,7 @@ const bars = computed(() => {
         </text>
       </g>
 
-      <!-- Bars -->
+      <!-- Столбцы -->
       <g v-for="bar in bars" :key="bar.tableNumber">
         <rect
           :x="bar.x"

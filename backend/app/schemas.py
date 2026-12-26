@@ -23,7 +23,11 @@ STATUS_LABELS: dict[str, str] = {
 
 
 class TestConditions(BaseModel):
-    """Fixed test conditions recorded when starting a session."""
+    """Модель данных / схема (Pydantic): условия проведения теста.
+
+    Отвечает за фиксацию параметров тестирования (режим, число таблиц, размер сетки,
+    шрифт, контраст, отображение таймера и звук при ошибке) при старте сессии.
+    """
 
     mode: str = "standard_5x5"
     table_count: int = 5
@@ -35,7 +39,11 @@ class TestConditions(BaseModel):
 
 
 class TableMeasurement(BaseModel):
-    """Single Schulte table measurement."""
+    """Модель данных / схема (Pydantic): замер одной таблицы Шульте.
+
+    Отвечает за валидацию и передачу номера таблицы (1–5), времени прохождения
+    в миллисекундах и количества ошибок.
+    """
 
     table_number: int = Field(..., ge=1, le=5)
     duration_ms: int = Field(..., ge=0)
@@ -43,7 +51,11 @@ class TableMeasurement(BaseModel):
 
 
 class IndicesBlock(BaseModel):
-    """Schulte psychophysiological indices (ER, VR, PU)."""
+    """Модель данных / схема (Pydantic): блок расчётных индексов Шульте (ЭР, ВР, ПУ).
+
+    Отвечает за передачу флага доступности индексов, значений ЭР, ВР, ПУ
+    и причины недоступности расчёта (если серия не завершена или время равно нулю).
+    """
 
     available: bool = False
     er: float | None = None
@@ -53,7 +65,10 @@ class IndicesBlock(BaseModel):
 
 
 class SubjectResponse(BaseModel):
-    """Public subject representation."""
+    """Модель данных / схема (Pydantic): публичное представление испытуемого.
+
+    Отвечает за сериализацию основных данных профиля испытуемого в ответах API.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -65,7 +80,11 @@ class SubjectResponse(BaseModel):
 
 
 class SessionResponse(BaseModel):
-    """Test session state and measurements."""
+    """Модель данных / схема (Pydantic): состояние и результаты сессии тестирования.
+
+    Отвечает за передачу статуса сессии, условий, списка замеров, суммарного времени
+    и ошибок, расчётных индексов, признака сохранения протокола и временных меток.
+    """
 
     session_code: str
     subject: SubjectResponse
@@ -84,7 +103,11 @@ class SessionResponse(BaseModel):
 
 
 class ProtocolResponse(BaseModel):
-    """Detailed saved protocol response."""
+    """Модель данных / схема (Pydantic): подробный сохранённый протокол.
+
+    Отвечает за сериализацию полной карточки завершённого протокола, включая
+    испытуемого, условия, замеры, итоги, индексы и даты прохождения и сохранения.
+    """
 
     protocol_code: str
     session_code: str
@@ -101,21 +124,30 @@ class ProtocolResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Healthcheck response."""
+    """Модель данных / схема (Pydantic): ответ проверки работоспособности сервиса.
+
+    Отвечает за передачу статуса backend-приложения и доступности базы данных.
+    """
 
     status: str
     database: str
 
 
 class LoginRequest(BaseModel):
-    """Credentials payload for logging in."""
+    """Модель данных / схема (Pydantic): тело запроса на вход в систему.
+
+    Отвечает за валидацию логина и пароля при аутентификации пользователя.
+    """
 
     username: str = Field(..., min_length=1, max_length=64)
     password: str = Field(..., min_length=1, max_length=256)
 
 
 class AuthUserResponse(BaseModel):
-    """Authenticated user account summary."""
+    """Модель данных / схема (Pydantic): краткие данные аутентифицированного пользователя.
+
+    Отвечает за передачу идентификатора, логина, роли и отображаемого имени пользователя.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -126,20 +158,31 @@ class AuthUserResponse(BaseModel):
 
 
 class AuthMeResponse(BaseModel):
-    """Current authenticated user and linked patient subject (if role == 'patient')."""
+    """Модель данных / схема (Pydantic): ответ с данными текущего пользователя.
+
+    Отвечает за передачу профиля авторизованного пользователя и связанного профиля
+    испытуемого (для роли `patient`).
+    """
 
     user: AuthUserResponse
     subject: SubjectResponse | None = None
 
 
 class LogoutResponse(BaseModel):
-    """Logout confirmation payload."""
+    """Модель данных / схема (Pydantic): подтверждение выхода из системы.
+
+    Отвечает за возврат статуса успешного завершения пользовательской сессии.
+    """
 
     status: str = "ok"
 
 
 class RecordTableRequest(BaseModel):
-    """Request payload to record a completed table measurement."""
+    """Модель данных / схема (Pydantic): запрос на запись замера таблицы.
+
+    Отвечает за валидацию номера таблицы (1–5), длительности прохождения и числа
+    ошибок при сохранении результата очередной таблицы.
+    """
 
     table_number: int = Field(..., ge=1, le=5)
     duration_ms: int = Field(..., ge=0, le=MAX_DB_INTEGER)
@@ -147,19 +190,31 @@ class RecordTableRequest(BaseModel):
 
 
 class AbortSessionRequest(BaseModel):
-    """Optional request payload to abort an active session."""
+    """Модель данных / схема (Pydantic): запрос на прерывание активной сессии.
+
+    Отвечает за передачу необязательного номера текущей таблицы, на которой
+    было прервано тестирование.
+    """
 
     current_table_number: int | None = Field(default=None, ge=1, le=5)
 
 
 class SaveProtocolRequest(BaseModel):
-    """Request payload to save a completed session to history."""
+    """Модель данных / схема (Pydantic): запрос на сохранение протокола.
+
+    Отвечает за валидацию кода завершённой сессии (`session_code`), которую
+    необходимо сохранить в историю.
+    """
 
     session_code: str = Field(..., min_length=1, max_length=64)
 
 
 class SaveProtocolResponse(BaseModel):
-    """Response for saving a protocol (UC-03)."""
+    """Модель данных / схема (Pydantic): ответ на сохранение протокола (UC-03).
+
+    Отвечает за передачу признака нового создания, текстового сообщения
+    и данных сохранённого протокола.
+    """
 
     created: bool
     message: str
@@ -167,7 +222,11 @@ class SaveProtocolResponse(BaseModel):
 
 
 class ProtocolListItem(BaseModel):
-    """Summary row for saved protocols list (UC-04)."""
+    """Модель данных / схема (Pydantic): строка списка сохранённых протоколов (UC-04).
+
+    Отвечает за краткое представление протокола (коды, статус, суммарное время,
+    ошибки, число пройденных таблиц и даты) в табличных списках.
+    """
 
     protocol_code: str
     session_code: str
@@ -181,7 +240,11 @@ class ProtocolListItem(BaseModel):
 
 
 class ProtocolListResponse(BaseModel):
-    """Saved protocols list response for a subject (UC-04)."""
+    """Модель данных / схема (Pydantic): список сохранённых протоколов испытуемого (UC-04).
+
+    Отвечает за передачу данных испытуемого, параметров пагинации (`total`, `limit`, `offset`)
+    и массива кратких записей протоколов.
+    """
 
     subject: SubjectResponse
     total: int
@@ -213,7 +276,10 @@ def _validate_display_name(value: str) -> str:
 
 
 class AdminPatientCreateRequest(BaseModel):
-    """Payload to create a new patient account by psychologist."""
+    """Модель данных / схема (Pydantic): запрос психолога на создание пациента.
+
+    Отвечает за валидацию и нормализацию имени, логина и пароля нового аккаунта пациента.
+    """
 
     display_name: str = Field(..., min_length=1, max_length=255)
     username: str = Field(..., min_length=1, max_length=128)
@@ -231,7 +297,10 @@ class AdminPatientCreateRequest(BaseModel):
 
 
 class AdminPatientUpdateRequest(BaseModel):
-    """Payload to update patient display_name and/or username."""
+    """Модель данных / схема (Pydantic): запрос психолога на обновление данных пациента.
+
+    Отвечает за валидацию и нормализацию изменяемых полей (`display_name` и/или `username`).
+    """
 
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     username: str | None = Field(default=None, min_length=1, max_length=128)
@@ -252,19 +321,29 @@ class AdminPatientUpdateRequest(BaseModel):
 
 
 class AdminPasswordResetRequest(BaseModel):
-    """Payload to reset a patient's password."""
+    """Модель данных / схема (Pydantic): запрос на сброс пароля пациента.
+
+    Отвечает за валидацию нового пароля пациента, задаваемого администратором.
+    """
 
     password: str = Field(..., min_length=6, max_length=256)
 
 
 class AdminArchiveRequest(BaseModel):
-    """Payload to archive or restore a patient account."""
+    """Модель данных / схема (Pydantic): запрос на архивацию или восстановление пациента.
+
+    Отвечает за передачу целевого значения флага `is_archived`.
+    """
 
     is_archived: bool
 
 
 class AdminPatientItem(BaseModel):
-    """Patient item returned in admin patient management endpoints."""
+    """Модель данных / схема (Pydantic): карточка пациента в админ-панели.
+
+    Отвечает за передачу основных сведений о пациенте, его логина, статуса архивации,
+    даты создания и количества сохранённых протоколов.
+    """
 
     id: int
     subject_code: str
@@ -276,14 +355,21 @@ class AdminPatientItem(BaseModel):
 
 
 class AdminPatientListResponse(BaseModel):
-    """List of patients for admin cabinet."""
+    """Модель данных / схема (Pydantic): список пациентов для кабинета психолога.
+
+    Отвечает за передачу общего количества найденных пациентов и списка их карточек.
+    """
 
     total: int
     items: list[AdminPatientItem]
 
 
 class AdminProtocolAverages(BaseModel):
-    """Aggregated average Schulte metrics across all filtered saved protocols."""
+    """Модель данных / схема (Pydantic): усреднённые показатели по выборке протоколов.
+
+    Отвечает за передачу числа протоколов и средних значений времени по таблицам 1–5,
+    общего времени, ошибок и индексов ЭР, ВР и ПУ.
+    """
 
     protocols_count: int = 0
     avg_t1_ms: float | None = None
@@ -299,7 +385,11 @@ class AdminProtocolAverages(BaseModel):
 
 
 class AdminProtocolSummaryItem(BaseModel):
-    """Flattened saved protocol row for the psychologist cross-patient summary table."""
+    """Модель данных / схема (Pydantic): плоская строка сводной таблицы результатов психолога.
+
+    Отвечает за представление одного сохранённого протокола вместе с данными пациента,
+    временем по таблицам 1–5, итогами и расчётными индексами.
+    """
 
     protocol_code: str
     session_code: str
@@ -322,7 +412,11 @@ class AdminProtocolSummaryItem(BaseModel):
 
 
 class AdminProtocolSummaryResponse(BaseModel):
-    """Response payload for psychologist all-results summary and averages."""
+    """Модель данных / схема (Pydantic): ответ сводки результатов по всем пациентам.
+
+    Отвечает за передачу параметров пагинации, агрегированных средних показателей
+    и списка строк сводной таблицы протоколов.
+    """
 
     total: int
     limit: int

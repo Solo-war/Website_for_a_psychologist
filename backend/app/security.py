@@ -11,12 +11,12 @@ _SCRYPT_DKLEN = 64
 
 
 def normalize_username(username: str) -> str:
-    """Normalize login username by trimming whitespace and lowercasing."""
+    """Нормализует логин пользователя: удаляет пробелы по краям и приводит к нижнему регистру."""
     return username.strip().lower()
 
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using salted scrypt."""
+    """Хеширует пароль в открытом виде с использованием scrypt и случайной соли."""
     salt = secrets.token_bytes(16)
     derived = hashlib.scrypt(
         password.encode("utf-8"),
@@ -30,7 +30,7 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    """Verify a plaintext password against a stored scrypt hash in constant time."""
+    """Проверяет пароль в открытом виде по сохранённому scrypt-хешу за константное время."""
     try:
         scheme, salt_hex, expected_hex = password_hash.split("$", 2)
     except ValueError:
@@ -56,10 +56,10 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 
 def generate_session_token() -> str:
-    """Generate a high-entropy opaque session cookie token."""
+    """Генерирует криптостойкий непрозрачный токен для cookie сессии."""
     return secrets.token_urlsafe(32)
 
 
 def hash_session_token(token: str) -> str:
-    """Hash a raw session cookie token with SHA-256 for DB storage."""
+    """Хеширует сырой токен cookie сессии алгоритмом SHA-256 для хранения в БД."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
