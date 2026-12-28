@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import {
   ApiError,
   getAdminCompareReport,
+  getAdminProtocolsSummary,
   getMe,
   getProtocols,
   getProtocolReport,
@@ -205,4 +206,36 @@ it('getAdminCompareReport propagates backend errors and invokes unauthorizedHand
     code: 'UNAUTHENTICATED',
   })
   expect(unauthorized).toHaveBeenCalledTimes(1)
+})
+
+it('getAdminProtocolsSummary sends include_completed and include_aborted query params', async () => {
+  const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')))
+  vi.stubGlobal('fetch', fetch)
+
+  await getAdminProtocolsSummary()
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/admin/protocols/summary?include_archived=true&include_completed=true&include_aborted=false&limit=50&offset=0',
+    expect.objectContaining({
+      method: 'GET',
+      credentials: 'same-origin',
+    }),
+  )
+
+  await getAdminProtocolsSummary({
+    subjectCode: ' SUBJ-1 ',
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-28',
+    includeArchived: false,
+    includeCompleted: false,
+    includeAborted: true,
+    limit: 20,
+    offset: 10,
+  })
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/admin/protocols/summary?include_archived=false&include_completed=false&include_aborted=true&limit=20&offset=10&subject_code=SUBJ-1&date_from=2026-12-01&date_to=2026-12-28',
+    expect.objectContaining({
+      method: 'GET',
+      credentials: 'same-origin',
+    }),
+  )
 })

@@ -216,8 +216,15 @@ onMounted(() => {
             >
               {{ isDownloadingReport ? 'Формирование…' : 'Сформировать отчёт' }}
             </button>
-            <span class="badge badge-completed">
-              {{ selectedProtocol.status_label || 'Завершён' }}
+            <span
+              class="badge"
+              :class="selectedProtocol.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+              data-testid="protocol-detail-status"
+            >
+              {{
+                selectedProtocol.status_label ||
+                (selectedProtocol.status === 'aborted' ? 'Прерван' : 'Завершён')
+              }}
             </span>
           </div>
 
@@ -237,7 +244,8 @@ onMounted(() => {
           </div>
 
           <p class="detail-timestamps tabular-nums">
-            Тест завершён: {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
+            {{ selectedProtocol.status === 'aborted' ? 'Тест прерван:' : 'Тест завершён:' }}
+            {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
             {{ formatDateTime(selectedProtocol.saved_at) }}
           </p>
         </div>
@@ -270,7 +278,7 @@ onMounted(() => {
         <div>
           <h2 class="list-heading">История тестирований</h2>
           <p class="list-subtitle">
-            Сохранённые завершённые протоколы испытуемого:
+            Сохранённые протоколы испытуемого:
             <strong>{{
               historySubject?.display_name ||
               subject?.display_name ||
@@ -362,8 +370,7 @@ onMounted(() => {
       <div v-else-if="items.length === 0" class="state-box empty-state" data-testid="history-empty">
         <p class="empty-title">История пуста</p>
         <p class="empty-subtitle">
-          Завершённые тесты появляются здесь только после нажатия кнопки «Сохранить» на экране
-          результатов.
+          Завершённые и прерванные попытки появляются здесь автоматически.
         </p>
         <button type="button" class="btn btn-primary" @click="emit('go-to-test')">
           Перейти к тестированию
@@ -393,7 +400,12 @@ onMounted(() => {
                   "
                   @change="toggleCompareSelection(item.session_code)"
                 />
-                <span class="badge badge-completed">{{ item.status_label || 'Завершён' }}</span>
+                <span
+                  class="badge"
+                  :class="item.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                >
+                  {{ item.status_label || (item.status === 'aborted' ? 'Прерван' : 'Завершён') }}
+                </span>
                 <span class="mono code-chip">{{ item.session_code }}</span>
                 <span class="protocol-date tabular-nums">
                   {{ formatDateTime(item.tested_at || item.saved_at) }}
@@ -430,7 +442,12 @@ onMounted(() => {
           >
             <div class="protocol-main">
               <div class="protocol-top-line">
-                <span class="badge badge-completed">{{ item.status_label || 'Завершён' }}</span>
+                <span
+                  class="badge"
+                  :class="item.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                >
+                  {{ item.status_label || (item.status === 'aborted' ? 'Прерван' : 'Завершён') }}
+                </span>
                 <span class="mono code-chip">{{ item.session_code }}</span>
                 <span class="protocol-date tabular-nums">
                   {{ formatDateTime(item.tested_at || item.saved_at) }}

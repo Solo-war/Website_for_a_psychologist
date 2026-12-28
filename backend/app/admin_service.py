@@ -11,6 +11,7 @@ from app.auth_service import revoke_user_sessions
 from app.errors import AppError
 from app.models import SavedProtocol, Subject, User
 from app.schemas import (
+    STATUS_LABELS,
     AdminPatientCreateRequest,
     AdminPatientItem,
     AdminPatientUpdateRequest,
@@ -296,6 +297,8 @@ def get_admin_protocols_summary(
     *,
     subject_code: str | None = None,
     include_archived: bool = True,
+    include_completed: bool = True,
+    include_aborted: bool = False,
     date_from: date | None = None,
     date_to: date | None = None,
     limit: int = 50,
@@ -313,11 +316,28 @@ def get_admin_protocols_summary(
     if normalized_subject_code is not None:
         _load_non_demo_subject(db, normalized_subject_code)
 
+    allowed_statuses: list[str] = []
+    if include_completed:
+        allowed_statuses.append("completed")
+    if include_aborted:
+        allowed_statuses.append("aborted")
+    if not allowed_statuses:
+        return AdminProtocolSummaryResponse(
+            total=0,
+            limit=limit,
+            offset=offset,
+            averages=AdminProtocolAverages(),
+            items=[],
+        )
+
     stmt = (
         select(SavedProtocol)
         .join(SavedProtocol.subject)
         .options(joinedload(SavedProtocol.subject).joinedload(Subject.user))
-        .where(Subject.is_demo.is_(False))
+        .where(
+            Subject.is_demo.is_(False),
+            SavedProtocol.status.in_(allowed_statuses),
+        )
     )
     if normalized_subject_code is not None:
         stmt = stmt.where(Subject.subject_code == normalized_subject_code)
@@ -347,7 +367,7 @@ def get_admin_protocols_summary(
     for index, protocol in enumerate(protocols):
         measurements = [TableMeasurement.model_validate(item) for item in protocol.measurements]
         by_table = {m.table_number: m.duration_ms for m in measurements}
-        resolved_indices = compute_indices(measurements)
+        resolved_indices = compute_indices(measurements if protocol.status == "completed" else [])
 
         for table_num in range(1, 6):
             if table_num in by_table:
@@ -376,6 +396,9 @@ def get_admin_protocols_summary(
                 display_name=subj.display_name,
                 username=subj.user.username if subj.user is not None else None,
                 is_archived=subj.is_archived,
+                status=protocol.status,  # type: ignore[arg-type]
+                status_label=STATUS_LABELS.get(protocol.status, protocol.status),
+                tables_completed=len(measurements),
                 t1_ms=by_table.get(1),
                 t2_ms=by_table.get(2),
                 t3_ms=by_table.get(3),

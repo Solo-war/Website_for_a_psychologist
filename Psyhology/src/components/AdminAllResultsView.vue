@@ -20,6 +20,8 @@ const subjectCode = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
 const includeArchived = ref(true)
+const includeCompleted = ref(true)
+const includeAborted = ref(false)
 const offset = ref(0)
 
 const isLoading = ref(false)
@@ -133,6 +135,8 @@ async function loadSummary(resetOffset = false, { invalidateDetail = false } = {
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
       includeArchived: includeArchived.value,
+      includeCompleted: includeCompleted.value,
+      includeAborted: includeAborted.value,
       limit: PAGE_LIMIT,
       offset: offset.value,
     })
@@ -173,6 +177,8 @@ function resetFilters() {
   dateFrom.value = ''
   dateTo.value = ''
   includeArchived.value = true
+  includeCompleted.value = true
+  includeAborted.value = false
   dateRangeError.value = ''
   loadSummary(true, { invalidateDetail: true })
 }
@@ -389,8 +395,14 @@ onMounted(() => {
           >
             {{ isDownloadingReport ? 'Формирование…' : 'Сформировать отчёт' }}
           </button>
-          <span class="badge badge-completed">
-            {{ selectedProtocol.status_label || 'Завершён' }}
+          <span
+            class="badge"
+            :class="selectedProtocol.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+          >
+            {{
+              selectedProtocol.status_label ||
+              (selectedProtocol.status === 'aborted' ? 'Прерван' : 'Завершён')
+            }}
           </span>
         </div>
 
@@ -405,7 +417,8 @@ onMounted(() => {
         </div>
 
         <p class="detail-timestamps tabular-nums">
-          Тест завершён: {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
+          {{ selectedProtocol.status === 'aborted' ? 'Тест прерван:' : 'Тест завершён:' }}
+          {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
           {{ formatDateTime(selectedProtocol.saved_at) }}
         </p>
       </div>
@@ -518,8 +531,28 @@ onMounted(() => {
               @change="handleFilterChange"
             />
           </div>
+        </div>
 
-          <div class="filter-actions">
+        <div class="filter-actions">
+          <div class="filter-checkboxes">
+            <label class="checkbox-label">
+              <input
+                v-model="includeCompleted"
+                type="checkbox"
+                data-testid="filter-include-completed"
+                @change="handleFilterChange"
+              />
+              <span>Завершённые</span>
+            </label>
+            <label class="checkbox-label">
+              <input
+                v-model="includeAborted"
+                type="checkbox"
+                data-testid="filter-include-aborted"
+                @change="handleFilterChange"
+              />
+              <span>Прерванные</span>
+            </label>
             <label class="checkbox-label">
               <input
                 v-model="includeArchived"
@@ -529,15 +562,15 @@ onMounted(() => {
               />
               <span>Показывать архивных</span>
             </label>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              data-testid="summary-reset-filters-btn"
-              @click="resetFilters"
-            >
-              Сбросить фильтры
-            </button>
           </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-testid="summary-reset-filters-btn"
+            @click="resetFilters"
+          >
+            Сбросить фильтры
+          </button>
         </div>
 
         <div v-if="isCompareMode" class="compare-bar" data-testid="compare-bar">
@@ -646,6 +679,7 @@ onMounted(() => {
                   <th v-if="isCompareMode" class="checkbox-col"></th>
                   <th>Дата (UTC)</th>
                   <th>Пациент</th>
+                  <th>Статус</th>
                   <th>T₁</th>
                   <th>T₂</th>
                   <th>T₃</th>
@@ -686,6 +720,19 @@ onMounted(() => {
                       <span class="patient-sub mono">
                         {{ row.username || row.subject_code }}
                         <span v-if="row.is_archived" class="archived-tag">[Архив]</span>
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="status-cell">
+                      <span
+                        class="badge status-badge"
+                        :class="row.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                      >
+                        {{ row.status_label || (row.status === 'aborted' ? 'Прерван' : 'Завершён') }}
+                      </span>
+                      <span v-if="row.status === 'aborted'" class="status-tables-hint tabular-nums">
+                        {{ row.tables_completed ?? 0 }}/5 табл.
                       </span>
                     </div>
                   </td>
@@ -903,8 +950,15 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.6rem;
+  gap: 0.75rem 1rem;
   min-height: 2.35rem;
+}
+
+.filter-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.15rem;
 }
 
 .checkbox-label {
@@ -992,6 +1046,23 @@ onMounted(() => {
 .archived-tag {
   color: var(--text-secondary);
   font-weight: 600;
+}
+
+.status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+
+.status-badge {
+  font-size: 0.78rem;
+  padding: 0.16rem 0.52rem;
+}
+
+.status-tables-hint {
+  font-size: 0.74rem;
+  color: var(--text-muted);
 }
 
 .state-box {

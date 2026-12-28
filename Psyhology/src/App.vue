@@ -83,12 +83,8 @@ async function handleLogout() {
 
 function handleSessionFinished(session) {
   completedSession.value = session
-}
-
-function handleSessionSaved(sessionCode) {
-  if (completedSession.value?.session_code === sessionCode) {
-    completedSession.value = { ...completedSession.value, is_saved: true }
-    if (activeTab.value === 'history') historyKey.value += 1
+  if (activeTab.value === 'history') {
+    historyKey.value += 1
   }
 }
 
@@ -244,7 +240,6 @@ onBeforeUnmount(() => {
           :session="completedSession"
           @restart="handleRestartTest"
           @open-history="openHistory"
-          @session-saved="handleSessionSaved"
         />
 
         <div v-if="!completedSession" v-show="activeTab === 'test'">

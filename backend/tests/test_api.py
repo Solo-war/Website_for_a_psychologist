@@ -90,7 +90,7 @@ def test_cross_patient_idor_is_blocked(client: TestClient) -> None:
     session_code = client.post("/api/sessions").json()["session_code"]
     in_progress_code = client.post("/api/sessions").json()["session_code"]
     _complete_all_tables(client, session_code)
-    assert client.post("/api/protocols", json={"session_code": session_code}).status_code == 201
+    assert client.post("/api/protocols", json={"session_code": session_code}).status_code == 200
     client.post("/api/auth/logout")
 
     _create_and_login_patient(client, username="patient_b", display_name="Пациент Б")
@@ -112,7 +112,7 @@ def test_cross_patient_idor_is_blocked(client: TestClient) -> None:
     assert hist.json()["items"] == []
 
 
-def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> None:
+def test_full_five_table_completion_auto_saves_protocol(client: TestClient) -> None:
     subject = _create_and_login_patient(client)
     create_resp = client.post("/api/sessions")
     assert create_resp.status_code == 201
@@ -145,7 +145,7 @@ def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> No
     assert len(completed["measurements"]) == 5
     assert completed["total_duration_ms"] == 117600
     assert completed["total_errors"] == 4
-    assert completed["is_saved"] is False
+    assert completed["is_saved"] is True
     assert completed["finished_at"] is not None
     assert completed["indices"] == {
         "available": True,
@@ -158,11 +158,20 @@ def test_full_five_table_completion_and_not_auto_saved(client: TestClient) -> No
     get_resp = client.get(f"/api/sessions/{session_code}")
     assert get_resp.status_code == 200
     assert get_resp.json()["status"] == "completed"
-    assert get_resp.json()["is_saved"] is False
+    assert get_resp.json()["is_saved"] is True
 
     history_resp = client.get("/api/protocols")
     assert history_resp.status_code == 200
-    assert history_resp.json()["items"] == []
+    history_body = history_resp.json()
+    assert history_body["total"] == 1
+    assert history_body["items"][0]["session_code"] == session_code
+    assert history_body["items"][0]["status"] == "completed"
+    assert history_body["items"][0]["status_label"] == "Завершён"
+    assert history_body["items"][0]["tables_completed"] == 5
+
+    idempotent_save = client.post("/api/protocols", json={"session_code": session_code})
+    assert idempotent_save.status_code == 200
+    assert idempotent_save.json()["created"] is False
 
 
 def test_table_sequence_and_validation_errors(client: TestClient) -> None:
@@ -218,13 +227,14 @@ def test_table_sequence_and_validation_errors(client: TestClient) -> None:
     assert missing_session.json()["error"]["code"] == "SESSION_NOT_FOUND"
 
 
-def test_abort_flow_and_reject_saving_non_completed_session(client: TestClient) -> None:
+def test_abort_flow_auto_saves_and_rejects_in_progress_save(client: TestClient) -> None:
     _create_and_login_patient(client)
     session_code = client.post("/api/sessions").json()["session_code"]
 
     save_in_progress = client.post("/api/protocols", json={"session_code": session_code})
     assert save_in_progress.status_code == 409
     assert save_in_progress.json()["error"]["code"] == "SESSION_NOT_COMPLETED"
+    assert client.get("/api/protocols").json()["items"] == []
 
     for num, dur, err in [(1, 20000, 0), (2, 21000, 1), (3, 19500, 2)]:
         resp = client.post(
@@ -245,7 +255,24 @@ def test_abort_flow_and_reject_saving_non_completed_session(client: TestClient) 
     assert aborted["total_duration_ms"] == 60500
     assert aborted["total_errors"] == 3
     assert aborted["finished_at"] is not None
-    assert aborted["is_saved"] is False
+    assert aborted["is_saved"] is True
+    assert aborted["indices"]["available"] is False
+
+    history = client.get("/api/protocols").json()
+    assert history["total"] == 1
+    assert history["items"][0]["session_code"] == session_code
+    assert history["items"][0]["status"] == "aborted"
+    assert history["items"][0]["status_label"] == "Прерван"
+    assert history["items"][0]["tables_completed"] == 3
+    assert history["items"][0]["total_duration_ms"] == 60500
+    assert history["items"][0]["total_errors"] == 3
+
+    detail = client.get(f"/api/protocols/{session_code}")
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "aborted"
+    assert detail.json()["status_label"] == "Прерван"
+    assert detail.json()["indices"]["available"] is False
+    assert len(detail.json()["measurements"]) == 3
 
     after_abort_table = client.post(
         f"/api/sessions/{session_code}/tables",
@@ -259,8 +286,95 @@ def test_abort_flow_and_reject_saving_non_completed_session(client: TestClient) 
     assert double_abort.json()["error"]["code"] == "SESSION_NOT_IN_PROGRESS"
 
     save_aborted = client.post("/api/protocols", json={"session_code": session_code})
-    assert save_aborted.status_code == 409
-    assert save_aborted.json()["error"]["code"] == "SESSION_NOT_COMPLETED"
+    assert save_aborted.status_code == 200
+    assert save_aborted.json()["created"] is False
+    assert save_aborted.json()["protocol"]["status"] == "aborted"
+    assert save_aborted.json()["protocol"]["status_label"] == "Прерван"
+
+
+def test_abort_with_zero_tables_auto_saves_empty_protocol(client: TestClient) -> None:
+    _create_and_login_patient(client)
+    session_code = client.post("/api/sessions").json()["session_code"]
+
+    abort_resp = client.post(
+        f"/api/sessions/{session_code}/abort",
+        json={"current_table_number": 1},
+    )
+    assert abort_resp.status_code == 200
+    aborted = abort_resp.json()
+    assert aborted["status"] == "aborted"
+    assert aborted["status_label"] == "Прерван"
+    assert aborted["is_saved"] is True
+    assert aborted["aborted_at_table_number"] == 1
+    assert aborted["measurements"] == []
+    assert aborted["total_duration_ms"] == 0
+    assert aborted["total_errors"] == 0
+    assert aborted["indices"]["available"] is False
+
+    retry = client.post(
+        f"/api/sessions/{session_code}/abort",
+        json={"current_table_number": 1},
+    )
+    assert retry.status_code == 200
+    assert retry.json() == aborted
+
+    with db_module.SessionLocal() as db:
+        rows = db.scalars(
+            select(SavedProtocol).where(SavedProtocol.session_code == session_code)
+        ).all()
+        assert len(rows) == 1
+
+    history = client.get("/api/protocols").json()
+    assert history["total"] == 1
+    assert history["items"][0]["status"] == "aborted"
+    assert history["items"][0]["status_label"] == "Прерван"
+    assert history["items"][0]["tables_completed"] == 0
+    assert history["items"][0]["total_duration_ms"] == 0
+
+    detail = client.get(f"/api/protocols/{session_code}")
+    assert detail.status_code == 200
+    assert detail.json()["measurements"] == []
+    assert detail.json()["indices"]["available"] is False
+
+    report = client.get(f"/api/protocols/{session_code}/report")
+    assert report.status_code == 200
+    assert report.content.startswith(b"%PDF")
+
+
+def test_auto_save_is_atomic_on_commit_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.orm import Session as OrmSession
+
+    _create_and_login_patient(client)
+    complete_code = client.post("/api/sessions").json()["session_code"]
+    for number in range(1, 5):
+        assert client.post(
+            f"/api/sessions/{complete_code}/tables",
+            json={"table_number": number, "duration_ms": 1000, "errors_count": 0},
+        ).status_code == 200
+
+    abort_code = client.post("/api/sessions").json()["session_code"]
+    original_commit = OrmSession.commit
+
+    def fail_commit(self):
+        raise RuntimeError("simulated commit failure")
+
+    monkeypatch.setattr(OrmSession, "commit", fail_commit)
+    with pytest.raises(RuntimeError, match="simulated commit failure"):
+        client.post(
+            f"/api/sessions/{complete_code}/tables",
+            json={"table_number": 5, "duration_ms": 1000, "errors_count": 0},
+        )
+    with pytest.raises(RuntimeError, match="simulated commit failure"):
+        client.post(f"/api/sessions/{abort_code}/abort", json={"current_table_number": 1})
+    monkeypatch.setattr(OrmSession, "commit", original_commit)
+
+    assert client.get(f"/api/sessions/{complete_code}").json()["status"] == "in_progress"
+    assert client.get(f"/api/sessions/{complete_code}").json()["is_saved"] is False
+    assert client.get(f"/api/sessions/{abort_code}").json()["status"] == "in_progress"
+    assert client.get(f"/api/sessions/{abort_code}").json()["is_saved"] is False
+    assert client.get("/api/protocols").json()["total"] == 0
 
 
 def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) -> None:
@@ -270,9 +384,9 @@ def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) ->
     _complete_all_tables(client, session_1)
 
     first_save = client.post("/api/protocols", json={"session_code": session_1})
-    assert first_save.status_code == 201
+    assert first_save.status_code == 200
     first_body = first_save.json()
-    assert first_body["created"] is True
+    assert first_body["created"] is False
     assert first_body["message"] == "Результат сохранён"
     assert first_body["protocol"]["protocol_code"].startswith("PRT-")
     assert first_body["protocol"]["session_code"] == session_1
@@ -301,7 +415,8 @@ def test_idempotent_protocol_save_and_history_list_detail(client: TestClient) ->
     session_2 = client.post("/api/sessions").json()["session_code"]
     _complete_all_tables(client, session_2)
     second_save = client.post("/api/protocols", json={"session_code": session_2})
-    assert second_save.status_code == 201
+    assert second_save.status_code == 200
+    assert second_save.json()["created"] is False
 
     list_resp = client.get("/api/protocols")
     assert list_resp.status_code == 200
@@ -331,7 +446,8 @@ def test_save_protocol_handles_unique_constraint_race(
     _complete_all_tables(client, session_code)
 
     first = client.post("/api/protocols", json={"session_code": session_code})
-    assert first.status_code == 201
+    assert first.status_code == 200
+    assert first.json()["created"] is False
     expected_protocol_code = first.json()["protocol"]["protocol_code"]
 
     import app.services as services_module
@@ -431,6 +547,7 @@ def test_abort_records_current_table_number(client: TestClient) -> None:
     resp = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
     assert resp.status_code == 200
     assert resp.json()["aborted_at_table_number"] == 3
+    assert resp.json()["is_saved"] is True
     retry = client.post(f"/api/sessions/{code}/abort", json={"current_table_number": 3})
     assert retry.status_code == 200
     assert retry.json() == resp.json()
@@ -447,8 +564,14 @@ def test_retry_committed_measurement_does_not_duplicate_or_change_result(client:
         assert retry.status_code == 200
         assert retry.json() == recorded.json()
     assert retry.json()["status"] == "completed"
+    assert retry.json()["is_saved"] is True
     assert retry.json()["total_errors"] == 5
-    assert client.post("/api/protocols", json={"session_code": code}).status_code == 201
+    assert client.post("/api/protocols", json={"session_code": code}).status_code == 200
+    with db_module.SessionLocal() as db:
+        rows = db.scalars(
+            select(SavedProtocol).where(SavedProtocol.session_code == code)
+        ).all()
+        assert len(rows) == 1
 
 
 def test_concurrent_measurement_retries_on_postgresql(client: TestClient) -> None:
@@ -491,7 +614,8 @@ def test_measurement_limits_keep_session_totals_storable(client: TestClient) -> 
     for number in range(2, 6):
         assert client.post(url, json={"table_number": number, "duration_ms": 0}).status_code == 200
     saved = client.post("/api/protocols", json={"session_code": code})
-    assert saved.status_code == 201
+    assert saved.status_code == 200
+    assert saved.json()["created"] is False
     assert saved.json()["protocol"]["total_duration_ms"] == maximum
     assert saved.json()["protocol"]["total_errors"] == maximum
 
@@ -501,7 +625,7 @@ def test_list_protocols_supports_limit_and_offset(client: TestClient) -> None:
     for _ in range(3):
         code = client.post("/api/sessions").json()["session_code"]
         _complete_all_tables(client, code)
-        assert client.post("/api/protocols", json={"session_code": code}).status_code == 201
+        assert client.post("/api/protocols", json={"session_code": code}).status_code == 200
 
     page = client.get("/api/protocols?limit=2&offset=1")
     assert page.status_code == 200
@@ -537,15 +661,40 @@ def test_postgresql_fixture_uses_private_schema(client: TestClient) -> None:
 
 
 def test_protocol_list_count_and_page_share_one_postgresql_snapshot(client: TestClient) -> None:
+    from datetime import datetime, timezone
     from sqlalchemy import event
+    from app.models import SessionTableMeasurement, TestSession
     from app.services import query_subject_protocols, save_session_protocol
 
     if db_module.engine.dialect.name != "postgresql":
         pytest.skip("Requires PostgreSQL READ COMMITTED")
 
     subject = _create_and_login_patient(client)
-    session_code = client.post("/api/sessions").json()["session_code"]
-    _complete_all_tables(client, session_code)
+    session_code = "SCH-snaptest1"
+    now = datetime.now(timezone.utc)
+    with db_module.SessionLocal() as seed_db:
+        ts = TestSession(
+            session_code=session_code,
+            subject_id=subject.id,
+            status="completed",
+            mode="standard_5x5",
+            conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+            started_at=now,
+            finished_at=now,
+        )
+        seed_db.add(ts)
+        seed_db.flush()
+        for num in range(1, 6):
+            seed_db.add(
+                SessionTableMeasurement(
+                    session_id=ts.id,
+                    table_number=num,
+                    duration_ms=20000,
+                    errors_count=0,
+                    completed_at=now,
+                )
+            )
+        seed_db.commit()
     saved_during_read = False
 
     with db_module.SessionLocal() as reader:

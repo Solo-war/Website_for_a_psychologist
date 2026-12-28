@@ -185,15 +185,18 @@ class SessionTableMeasurement(Base):
 
 
 class SavedProtocol(Base):
-    """Модель БД (SQLAlchemy): сохранённый протокол завершённого теста (`saved_protocols`).
+    """Модель БД (SQLAlchemy): сохранённый протокол завершённого или прерванного теста (`saved_protocols`).
 
-    Отвечает за хранение снимка условий, замеров по всем таблицам, суммарных показателей
+    Отвечает за хранение снимка условий, замеров по таблицам, суммарных показателей
     времени и ошибок, рассчитанных индексов (ЭР, ВР, ПУ) и дат прохождения и сохранения.
     """
 
     __tablename__ = "saved_protocols"
     __table_args__ = (
-        CheckConstraint("status = 'completed'", name="ck_saved_protocols_status"),
+        CheckConstraint(
+            "status IN ('completed', 'aborted')",
+            name="ck_saved_protocols_status",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

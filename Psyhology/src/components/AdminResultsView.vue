@@ -206,8 +206,14 @@ onMounted(() => {
           >
             {{ isDownloadingReport ? 'Формирование…' : 'Сформировать отчёт' }}
           </button>
-          <span class="badge badge-completed">
-            {{ selectedProtocol.status_label || 'Завершён' }}
+          <span
+            class="badge"
+            :class="selectedProtocol.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+          >
+            {{
+              selectedProtocol.status_label ||
+              (selectedProtocol.status === 'aborted' ? 'Прерван' : 'Завершён')
+            }}
           </span>
         </div>
 
@@ -227,7 +233,8 @@ onMounted(() => {
         </div>
 
         <p class="detail-timestamps tabular-nums">
-          Тест завершён: {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
+          {{ selectedProtocol.status === 'aborted' ? 'Тест прерван:' : 'Тест завершён:' }}
+          {{ formatDateTime(selectedProtocol.tested_at) }} · Сохранён:
           {{ formatDateTime(selectedProtocol.saved_at) }}
         </p>
       </div>
@@ -258,7 +265,7 @@ onMounted(() => {
         <div>
           <h2 class="panel-title">Результаты пациентов</h2>
           <p class="panel-subtitle">
-            Выберите пациента для просмотра его сохранённых завершённых протоколов (включая архивных).
+            Выберите пациента для просмотра его сохранённых протоколов (включая архивных).
           </p>
         </div>
       </div>
@@ -333,7 +340,12 @@ onMounted(() => {
           >
             <div class="protocol-main">
               <div class="protocol-top-line">
-                <span class="badge badge-completed">{{ item.status_label || 'Завершён' }}</span>
+                <span
+                  class="badge"
+                  :class="item.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                >
+                  {{ item.status_label || (item.status === 'aborted' ? 'Прерван' : 'Завершён') }}
+                </span>
                 <span class="mono code-chip">{{ item.session_code }}</span>
                 <span class="protocol-date tabular-nums">
                   {{ formatDateTime(item.tested_at || item.saved_at) }}

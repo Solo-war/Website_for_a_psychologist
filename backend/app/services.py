@@ -181,13 +181,36 @@ def create_test_session(db: Session, subject: Subject) -> TestSession:
     return loaded
 
 
+def _build_saved_protocol(session: TestSession, *, now: datetime) -> SavedProtocol:
+    """Формирует снимок протокола (completed или aborted) из состояния сессии и её замеров."""
+    ordered_items, total_duration_ms, total_errors = compute_measurements_summary(
+        session.measurements
+    )
+    measurements_snapshot = [item.model_dump() for item in ordered_items]
+    indices = compute_indices(ordered_items if session.status == "completed" else [])
+    return SavedProtocol(
+        protocol_code=f"PRT-{uuid4().hex[:12]}",
+        session_id=session.id,
+        session_code=session.session_code,
+        subject_id=session.subject_id,
+        status=session.status,
+        conditions=TestConditions.model_validate(session.conditions).model_dump(),
+        measurements=measurements_snapshot,
+        total_duration_ms=total_duration_ms,
+        total_errors=total_errors,
+        indices=indices.model_dump(),
+        tested_at=ensure_utc(session.finished_at) or now,
+        saved_at=now,
+    )
+
+
 def record_session_table(
     db: Session,
     session_code: str,
     subject: Subject,
     payload: RecordTableRequest,
 ) -> TestSession:
-    """Записывает замер одной завершённой таблицы и завершает сессию после 5-й таблицы."""
+    """Записывает замер одной завершённой таблицы и завершает сессию (с автосохранением) после 5-й таблицы."""
     session = _load_session(db, session_code, for_update=True)
     if session is None:
         raise AppError(
@@ -248,6 +271,10 @@ def record_session_table(
     if payload.table_number == 5:
         session.status = "completed"
         session.finished_at = now
+        db.flush()
+        db.expire(session, ["measurements"])
+        if session.saved_protocol is None:
+            db.add(_build_saved_protocol(session, now=now))
 
     try:
         db.commit()
@@ -304,9 +331,14 @@ def abort_test_session(
             f"Прерывание доступно на таблице № {expected_table}.",
         )
 
+    now = utcnow()
     session.status = "aborted"
-    session.finished_at = utcnow()
+    session.finished_at = now
     session.aborted_at_table_number = expected_table
+    db.flush()
+    db.expire(session, ["measurements"])
+    if session.saved_protocol is None:
+        db.add(_build_saved_protocol(session, now=now))
     db.commit()
 
     db.expire_all()
@@ -333,7 +365,7 @@ def save_session_protocol(
     session_code: str,
     subject: Subject,
 ) -> tuple[bool, SavedProtocol]:
-    """Идемпотентно сохраняет завершённую сессию в таблицу saved_protocols."""
+    """Идемпотентно сохраняет завершённую или прерванную сессию в таблицу saved_protocols."""
     session = _load_session(db, session_code)
     if session is None:
         raise AppError(
@@ -342,37 +374,18 @@ def save_session_protocol(
             f"Сеанс '{session_code}' не найден.",
         )
     _ensure_session_owner(session, subject)
-    if session.status != "completed":
+    if session.status not in ("completed", "aborted"):
         raise AppError(
             409,
             "SESSION_NOT_COMPLETED",
-            "Сохранение доступно только для завершённого сеанса: показатели полной серии отсутствуют.",
+            "Сохранение доступно только для завершённого или прерванного сеанса.",
         )
 
     existing = _load_protocol(db, session.session_code)
     if existing is not None:
         return False, existing
 
-    ordered_items, total_duration_ms, total_errors = compute_measurements_summary(
-        session.measurements
-    )
-    measurements_snapshot = [item.model_dump() for item in ordered_items]
-    now = utcnow()
-
-    protocol = SavedProtocol(
-        protocol_code=f"PRT-{uuid4().hex[:12]}",
-        session_id=session.id,
-        session_code=session.session_code,
-        subject_id=session.subject_id,
-        status="completed",
-        conditions=TestConditions.model_validate(session.conditions).model_dump(),
-        measurements=measurements_snapshot,
-        total_duration_ms=total_duration_ms,
-        total_errors=total_errors,
-        indices=compute_indices(ordered_items).model_dump(),
-        tested_at=ensure_utc(session.finished_at) or now,
-        saved_at=now,
-    )
+    protocol = _build_saved_protocol(session, now=utcnow())
     db.add(protocol)
 
     try:

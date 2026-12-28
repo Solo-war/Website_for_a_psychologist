@@ -106,13 +106,13 @@ def _build_protocol_response(protocol: SavedProtocol) -> ProtocolResponse:
         protocol_code=protocol.protocol_code,
         session_code=protocol.session_code,
         subject=SubjectResponse.model_validate(protocol.subject),
-        status="completed",
-        status_label=STATUS_LABELS["completed"],
+        status=protocol.status,  # type: ignore[arg-type]
+        status_label=STATUS_LABELS[protocol.status],
         conditions=TestConditions.model_validate(protocol.conditions),
         measurements=measurements,
         total_duration_ms=protocol.total_duration_ms,
         total_errors=protocol.total_errors,
-        indices=compute_indices(measurements),
+        indices=compute_indices(measurements if protocol.status == "completed" else []),
         tested_at=ensure_utc(protocol.tested_at) or utcnow(),
         saved_at=ensure_utc(protocol.saved_at) or utcnow(),
     )
@@ -129,8 +129,8 @@ def _build_protocol_list_response(
         ProtocolListItem(
             protocol_code=item.protocol_code,
             session_code=item.session_code,
-            status="completed",
-            status_label=STATUS_LABELS["completed"],
+            status=item.status,  # type: ignore[arg-type]
+            status_label=STATUS_LABELS[item.status],
             total_duration_ms=item.total_duration_ms,
             total_errors=item.total_errors,
             tables_completed=len(item.measurements),
@@ -487,6 +487,8 @@ def admin_list_patient_protocols(
 def admin_protocols_summary(
     subject_code: str | None = Query(default=None),
     include_archived: bool = Query(default=True),
+    include_completed: bool = Query(default=True),
+    include_aborted: bool = Query(default=False),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
@@ -498,6 +500,8 @@ def admin_protocols_summary(
         db,
         subject_code=subject_code,
         include_archived=include_archived,
+        include_completed=include_completed,
+        include_aborted=include_aborted,
         date_from=date_from,
         date_to=date_to,
         limit=limit,

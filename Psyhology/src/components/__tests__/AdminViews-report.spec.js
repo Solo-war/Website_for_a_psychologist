@@ -339,4 +339,54 @@ describe('Admin views report button', () => {
     expect(wrapper.find('[data-testid="admin-all-protocol-detail"]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('renders aborted status badge in both list and detail view of AdminResultsView', async () => {
+    apiClient.getAdminPatientProtocols.mockResolvedValueOnce({
+      subject: SAMPLE_PROTOCOL.subject,
+      total: 1,
+      limit: 50,
+      offset: 0,
+      items: [
+        {
+          protocol_code: 'PRT-admin-aborted',
+          session_code: 'SCH-admin-aborted',
+          status: 'aborted',
+          status_label: 'Прерван',
+          total_duration_ms: 0,
+          total_errors: 0,
+          tables_completed: 0,
+          tested_at: SAMPLE_PROTOCOL.tested_at,
+          saved_at: SAMPLE_PROTOCOL.saved_at,
+        },
+      ],
+    })
+    apiClient.getAdminProtocol.mockResolvedValueOnce({
+      ...SAMPLE_PROTOCOL,
+      protocol_code: 'PRT-admin-aborted',
+      session_code: 'SCH-admin-aborted',
+      status: 'aborted',
+      status_label: 'Прерван',
+      measurements: [],
+      total_duration_ms: 0,
+      total_errors: 0,
+    })
+
+    const wrapper = mount(AdminResultsView)
+    await flushPromises()
+
+    const row = wrapper.get('[data-testid="admin-protocol-item-SCH-admin-aborted"]')
+    expect(row.get('.badge-aborted').text()).toBe('Прерван')
+    expect(row.find('.badge-completed').exists()).toBe(false)
+    expect(row.text()).toContain('Таблиц: 0')
+
+    await row.trigger('click')
+    await flushPromises()
+
+    const detail = wrapper.get('[data-testid="admin-protocol-detail"]')
+    expect(detail.get('.badge-aborted').text()).toBe('Прерван')
+    expect(detail.find('.badge-completed').exists()).toBe(false)
+    expect(detail.text()).toContain('Тест прерван:')
+
+    wrapper.unmount()
+  })
 })

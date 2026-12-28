@@ -576,7 +576,7 @@ def test_admin_password_reset_and_archive_revoke_active_sessions_and_preserve_pr
             )
         assert (
             patient_client.post("/api/protocols", json={"session_code": session_code}).status_code
-            == 201
+            == 200
         )
 
         # Admin resets password -> existing patient cookie is immediately invalidated
@@ -797,6 +797,93 @@ def test_alembic_0004_backfills_legacy_protocol_indices_and_downgrades(
         ).scalar_one()
         parsed_down = json.loads(raw_idx_down) if isinstance(raw_idx_down, str) else raw_idx_down
         assert parsed_down["available"] is False
+    eng.dispose()
+
+
+def test_alembic_0005_allows_aborted_saved_protocols_and_downgrades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+    from app.config import settings
+
+    db_url = f"sqlite:///{tmp_path / 'mig0005.db'}"
+    monkeypatch.setattr(settings, "DATABASE_URL", db_url)
+    cfg = Config("/app/alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "0004_backfill_protocol_indices")
+    eng = create_engine(db_url)
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO subjects (subject_code, display_name, user_id, is_demo, is_archived) "
+                "VALUES ('SUBJ-mig5', 'Миграция 5', NULL, 0, 0)"
+            )
+        )
+        subj_id = conn.execute(text("SELECT id FROM subjects WHERE subject_code='SUBJ-mig5'")).scalar_one()
+        for scode, status in [("SCH-m5c", "completed"), ("SCH-m5a", "aborted"), ("SCH-m5i", "in_progress")]:
+            conn.execute(
+                text(
+                    "INSERT INTO test_sessions (session_code, subject_id, status, mode, conditions) "
+                    "VALUES (:scode, :sid, :status, 'standard_5x5', '{}')"
+                ),
+                {"scode": scode, "sid": subj_id, "status": status},
+            )
+        sess_c = conn.execute(text("SELECT id FROM test_sessions WHERE session_code='SCH-m5c'")).scalar_one()
+        sess_a = conn.execute(text("SELECT id FROM test_sessions WHERE session_code='SCH-m5a'")).scalar_one()
+        sess_i = conn.execute(text("SELECT id FROM test_sessions WHERE session_code='SCH-m5i'")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO saved_protocols (protocol_code, session_id, session_code, subject_id, status, conditions, measurements, total_duration_ms, total_errors, indices, tested_at) "
+                "VALUES ('PRT-m5c', :sess_id, 'SCH-m5c', :sid, 'completed', '{}', '[]', 0, 0, '{}', '2026-12-28T00:00:00')"
+            ),
+            {"sess_id": sess_c, "sid": subj_id},
+        )
+
+    with pytest.raises(IntegrityError):
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO saved_protocols (protocol_code, session_id, session_code, subject_id, status, conditions, measurements, total_duration_ms, total_errors, indices, tested_at) "
+                    "VALUES ('PRT-m5a', :sess_id, 'SCH-m5a', :sid, 'aborted', '{}', '[]', 0, 0, '{}', '2026-12-28T00:00:00')"
+                ),
+                {"sess_id": sess_a, "sid": subj_id},
+            )
+
+    command.upgrade(cfg, "0005_allow_aborted_protocols")
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO saved_protocols (protocol_code, session_id, session_code, subject_id, status, conditions, measurements, total_duration_ms, total_errors, indices, tested_at) "
+                "VALUES ('PRT-m5a', :sess_id, 'SCH-m5a', :sid, 'aborted', '{}', '[]', 0, 0, '{}', '2026-12-28T00:00:00')"
+            ),
+            {"sess_id": sess_a, "sid": subj_id},
+        )
+
+    with pytest.raises(IntegrityError):
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO saved_protocols (protocol_code, session_id, session_code, subject_id, status, conditions, measurements, total_duration_ms, total_errors, indices, tested_at) "
+                    "VALUES ('PRT-m5i', :sess_id, 'SCH-m5i', :sid, 'in_progress', '{}', '[]', 0, 0, '{}', '2026-12-28T00:00:00')"
+                ),
+                {"sess_id": sess_i, "sid": subj_id},
+            )
+
+    command.downgrade(cfg, "0004_backfill_protocol_indices")
+    with eng.connect() as conn:
+        codes = conn.execute(text("SELECT protocol_code FROM saved_protocols ORDER BY protocol_code")).scalars().all()
+        assert codes == ["PRT-m5c"]
+
+    with pytest.raises(IntegrityError):
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO saved_protocols (protocol_code, session_id, session_code, subject_id, status, conditions, measurements, total_duration_ms, total_errors, indices, tested_at) "
+                    "VALUES ('PRT-m5a', :sess_id, 'SCH-m5a', :sid, 'aborted', '{}', '[]', 0, 0, '{}', '2026-12-28T00:00:00')"
+                ),
+                {"sess_id": sess_a, "sid": subj_id},
+            )
     eng.dispose()
 
 
@@ -1063,6 +1150,9 @@ def test_admin_protocols_summary_computes_full_averages_filters_and_excludes_dem
     assert len(body["items"]) == 1
     assert body["items"][0]["session_code"] == "SCH-sumB"
     assert body["items"][0]["username"] == "ivanov"
+    assert body["items"][0]["status"] == "completed"
+    assert body["items"][0]["status_label"] == "Завершён"
+    assert body["items"][0]["tables_completed"] == 5
     assert body["items"][0]["er"] == 23.52
     assert body["averages"] == {
         "protocols_count": 3,
@@ -1115,6 +1205,219 @@ def test_admin_protocols_summary_computes_full_averages_filters_and_excludes_dem
     # Unknown or demo subject_code -> 404
     assert client.get("/api/admin/protocols/summary?subject_code=SUBJ-nope").status_code == 404
     assert client.get("/api/admin/protocols/summary?subject_code=demo-subject").status_code == 404
+
+
+def test_admin_protocols_summary_status_filters_and_combined_averages(client) -> None:
+    import app.db as db_module
+    from app.models import SavedProtocol, Subject, TestSession, User
+    from app.schemas import INCOMPLETE_SERIES_INDICES_REASON, TableMeasurement
+    from app.security import hash_password
+    from app.services import compute_indices
+
+    with db_module.SessionLocal() as db:
+        u = User(
+            username="status_p",
+            password_hash=hash_password("Pass1234"),
+            role="patient",
+            display_name="Статусов С.С.",
+            is_active=True,
+        )
+        db.add(u)
+        db.flush()
+        subj = Subject(
+            subject_code="SUBJ-status",
+            display_name="Статусов С.С.",
+            user_id=u.id,
+            is_demo=False,
+            is_archived=False,
+        )
+        db.add(subj)
+        db.flush()
+
+        comp_meas = [
+            {"table_number": 1, "duration_ms": 20000, "errors_count": 1},
+            {"table_number": 2, "duration_ms": 22000, "errors_count": 0},
+            {"table_number": 3, "duration_ms": 24000, "errors_count": 1},
+            {"table_number": 4, "duration_ms": 21000, "errors_count": 0},
+            {"table_number": 5, "duration_ms": 18000, "errors_count": 0},
+        ]
+        abort_partial_meas = [
+            {"table_number": 1, "duration_ms": 10000, "errors_count": 1},
+            {"table_number": 2, "duration_ms": 12000, "errors_count": 0},
+        ]
+        unavail_idx = {
+            "available": False,
+            "er": None,
+            "vr": None,
+            "pu": None,
+            "reason": INCOMPLETE_SERIES_INDICES_REASON,
+        }
+
+        for code_suffix, status, meas, tested_at, idx_dict in [
+            (
+                "stComp",
+                "completed",
+                comp_meas,
+                datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc),
+                compute_indices([TableMeasurement.model_validate(m) for m in comp_meas]).model_dump(),
+            ),
+            (
+                "stAbrt2",
+                "aborted",
+                abort_partial_meas,
+                datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc),
+                unavail_idx,
+            ),
+            (
+                "stAbrt0",
+                "aborted",
+                [],
+                datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc),
+                unavail_idx,
+            ),
+        ]:
+            ts = TestSession(
+                session_code=f"SCH-{code_suffix}",
+                subject_id=subj.id,
+                status=status,
+                mode="standard_5x5",
+                conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+                aborted_at_table_number=(len(meas) + 1 if status == "aborted" else None),
+            )
+            db.add(ts)
+            db.flush()
+            db.add(
+                SavedProtocol(
+                    protocol_code=f"PRT-{code_suffix}",
+                    session_id=ts.id,
+                    session_code=f"SCH-{code_suffix}",
+                    subject_id=subj.id,
+                    status=status,
+                    conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+                    measurements=meas,
+                    total_duration_ms=sum(m["duration_ms"] for m in meas),
+                    total_errors=sum(m["errors_count"] for m in meas),
+                    indices=idx_dict,
+                    tested_at=tested_at,
+                    saved_at=tested_at,
+                )
+            )
+        # In-progress session must never appear in saved_protocols or summary
+        db.add(
+            TestSession(
+                session_code="SCH-stInProg",
+                subject_id=subj.id,
+                status="in_progress",
+                mode="standard_5x5",
+                conditions={"mode": "standard_5x5", "table_count": 5, "grid_size": 5},
+            )
+        )
+        db.commit()
+
+    _login_as_admin(client)
+
+    # Default (include_completed=true, include_aborted=false) -> completed only
+    default_resp = client.get("/api/admin/protocols/summary")
+    assert default_resp.status_code == 200
+    default_body = default_resp.json()
+    assert default_body["total"] == 1
+    assert [row["session_code"] for row in default_body["items"]] == ["SCH-stComp"]
+    assert default_body["items"][0]["status"] == "completed"
+    assert default_body["items"][0]["status_label"] == "Завершён"
+    assert default_body["items"][0]["tables_completed"] == 5
+    assert default_body["averages"]["protocols_count"] == 1
+
+    # Both enabled -> completed + aborted combined, averages skip None for missing tables/indices
+    both_resp = client.get(
+        "/api/admin/protocols/summary?include_completed=true&include_aborted=true"
+    )
+    assert both_resp.status_code == 200
+    both_body = both_resp.json()
+    assert both_body["total"] == 3
+    assert [row["session_code"] for row in both_body["items"]] == [
+        "SCH-stAbrt0",
+        "SCH-stAbrt2",
+        "SCH-stComp",
+    ]
+    assert [(row["status"], row["status_label"], row["tables_completed"]) for row in both_body["items"]] == [
+        ("aborted", "Прерван", 0),
+        ("aborted", "Прерван", 2),
+        ("completed", "Завершён", 5),
+    ]
+    assert both_body["averages"] == {
+        "protocols_count": 3,
+        "avg_t1_ms": 15000.0,
+        "avg_t2_ms": 17000.0,
+        "avg_t3_ms": 24000.0,
+        "avg_t4_ms": 21000.0,
+        "avg_t5_ms": 18000.0,
+        "avg_total_duration_ms": 42333.3,
+        "avg_total_errors": 1.0,
+        "avg_er": 21.0,
+        "avg_vr": 0.95,
+        "avg_pu": 1.0,
+    }
+
+    # Aborted only
+    aborted_resp = client.get(
+        "/api/admin/protocols/summary?include_completed=false&include_aborted=true"
+    )
+    assert aborted_resp.status_code == 200
+    aborted_body = aborted_resp.json()
+    assert aborted_body["total"] == 2
+    assert [row["session_code"] for row in aborted_body["items"]] == ["SCH-stAbrt0", "SCH-stAbrt2"]
+    assert aborted_body["averages"] == {
+        "protocols_count": 2,
+        "avg_t1_ms": 10000.0,
+        "avg_t2_ms": 12000.0,
+        "avg_t3_ms": None,
+        "avg_t4_ms": None,
+        "avg_t5_ms": None,
+        "avg_total_duration_ms": 11000.0,
+        "avg_total_errors": 0.5,
+        "avg_er": None,
+        "avg_vr": None,
+        "avg_pu": None,
+    }
+
+    # Both false -> empty immediately (but validation still runs)
+    none_resp = client.get(
+        "/api/admin/protocols/summary?include_completed=false&include_aborted=false"
+    )
+    assert none_resp.status_code == 200
+    assert none_resp.json() == {
+        "total": 0,
+        "limit": 50,
+        "offset": 0,
+        "averages": {
+            "protocols_count": 0,
+            "avg_t1_ms": None,
+            "avg_t2_ms": None,
+            "avg_t3_ms": None,
+            "avg_t4_ms": None,
+            "avg_t5_ms": None,
+            "avg_total_duration_ms": None,
+            "avg_total_errors": None,
+            "avg_er": None,
+            "avg_vr": None,
+            "avg_pu": None,
+        },
+        "items": [],
+    }
+    assert (
+        client.get(
+            "/api/admin/protocols/summary?include_completed=false&include_aborted=false"
+            "&date_from=2026-12-10&date_to=2026-12-01"
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            "/api/admin/protocols/summary?include_completed=false&include_aborted=false"
+            "&subject_code=SUBJ-nope"
+        ).status_code
+        == 404
+    )
 
 
 def test_default_session_ttl_is_30_days_and_persists_cookie_max_age(client) -> None:

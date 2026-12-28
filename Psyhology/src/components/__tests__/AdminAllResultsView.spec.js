@@ -140,9 +140,14 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
       dateFrom: '',
       dateTo: '',
       includeArchived: true,
+      includeCompleted: true,
+      includeAborted: false,
       limit: 50,
       offset: 0,
     })
+
+    expect(wrapper.get('[data-testid="filter-include-completed"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-testid="filter-include-aborted"]').element.checked).toBe(false)
 
     const avgBlock = wrapper.get('[data-testid="admin-summary-averages"]')
     expect(avgBlock.get('[data-testid="avg-protocols-count"]').text()).toContain('2')
@@ -173,6 +178,8 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
       dateFrom: '',
       dateTo: '',
       includeArchived: true,
+      includeCompleted: true,
+      includeAborted: false,
       limit: 50,
       offset: 0,
     })
@@ -194,6 +201,8 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
       dateFrom: '',
       dateTo: '',
       includeArchived: true,
+      includeCompleted: true,
+      includeAborted: false,
       limit: 50,
       offset: 0,
     })
@@ -363,6 +372,130 @@ describe('AdminAllResultsView and ProtocolSummary indices', () => {
       expect.objectContaining({ offset: 0, limit: 50 }),
     )
     expect(wrapper.find('[data-testid="admin-summary-table"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('toggles completed and aborted status filters, shows empty state when both off, and renders aborted badge', async () => {
+    const abortedRow = {
+      protocol_code: 'PRT-ABORT-1',
+      session_code: 'SCH-ABORT-1',
+      subject_code: 'SUBJ-ivanov',
+      display_name: 'Иванов И.И.',
+      username: 'ivanov',
+      is_archived: false,
+      status: 'aborted',
+      status_label: 'Прерван',
+      tables_completed: 2,
+      t1_ms: 12000,
+      t2_ms: 13000,
+      t3_ms: null,
+      t4_ms: null,
+      t5_ms: null,
+      total_duration_ms: 25000,
+      total_errors: 1,
+      er: null,
+      vr: null,
+      pu: null,
+      tested_at: '2026-12-07T11:00:00Z',
+      saved_at: '2026-12-07T11:01:00Z',
+    }
+    const abortedDetail = {
+      ...DETAIL_PROTOCOL,
+      protocol_code: 'PRT-ABORT-1',
+      session_code: 'SCH-ABORT-1',
+      status: 'aborted',
+      status_label: 'Прерван',
+      measurements: [
+        { table_number: 1, duration_ms: 12000, errors_count: 0 },
+        { table_number: 2, duration_ms: 13000, errors_count: 1 },
+      ],
+      total_duration_ms: 25000,
+      total_errors: 1,
+      indices: { available: false, er: null, vr: null, pu: null, reason: 'Не завершены все 5 таблиц.' },
+    }
+    const emptySummary = {
+      total: 0,
+      limit: 50,
+      offset: 0,
+      averages: {
+        protocols_count: 0,
+        avg_t1_ms: null,
+        avg_t2_ms: null,
+        avg_t3_ms: null,
+        avg_t4_ms: null,
+        avg_t5_ms: null,
+        avg_total_duration_ms: null,
+        avg_total_errors: null,
+        avg_er: null,
+        avg_vr: null,
+        avg_pu: null,
+      },
+      items: [],
+    }
+
+    apiClient.getAdminProtocolsSummary
+      .mockResolvedValueOnce(SUMMARY_ALL)
+      .mockResolvedValueOnce({ ...SUMMARY_ALL, total: 3, items: [abortedRow, ...SUMMARY_ALL.items] })
+      .mockResolvedValueOnce({ ...SUMMARY_ALL, total: 1, items: [abortedRow] })
+      .mockResolvedValueOnce(emptySummary)
+      .mockResolvedValueOnce(SUMMARY_ALL)
+    apiClient.getAdminProtocol.mockResolvedValueOnce(abortedDetail)
+
+    const wrapper = mount(AdminAllResultsView)
+    await flushPromises()
+
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeCompleted: true, includeAborted: false }),
+    )
+
+    // Enable aborted filter -> both true, aborted row renders Прерван badge + 2/5 табл.
+    await wrapper.get('[data-testid="filter-include-aborted"]').setValue(true)
+    await flushPromises()
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeCompleted: true, includeAborted: true }),
+    )
+    const tableText = wrapper.get('[data-testid="admin-summary-table"]').text()
+    expect(tableText).toContain('Прерван')
+    expect(tableText).toContain('2/5 табл.')
+    expect(tableText).toContain('Завершён')
+    expect(wrapper.find('[data-testid="admin-summary-table"] .badge-aborted').text()).toBe('Прерван')
+    expect(wrapper.find('[data-testid="admin-summary-table"] .badge-completed').text()).toBe('Завершён')
+
+    // Disable completed filter -> only aborted
+    await wrapper.get('[data-testid="filter-include-completed"]').setValue(false)
+    await flushPromises()
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeCompleted: false, includeAborted: true }),
+    )
+    expect(wrapper.findAll('[data-testid="admin-summary-table"] tbody tr')).toHaveLength(1)
+
+    // Open aborted detail and verify badge + timestamp label
+    await wrapper.get('[data-testid="summary-open-protocol-btn"]').trigger('click')
+    await flushPromises()
+    const detail = wrapper.get('[data-testid="admin-all-protocol-detail"]')
+    expect(detail.find('.badge-aborted').text()).toBe('Прерван')
+    expect(detail.text()).toContain('Тест прерван:')
+    await wrapper.get('[data-testid="summary-back-to-list-btn"]').trigger('click')
+
+    // Disable aborted filter too -> both false, clean empty state
+    await wrapper.get('[data-testid="filter-include-aborted"]').setValue(false)
+    await flushPromises()
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeCompleted: false, includeAborted: false }),
+    )
+    expect(wrapper.find('[data-testid="admin-summary-empty"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="avg-protocols-count"]').text()).toContain('0')
+    expect(wrapper.get('[data-testid="avg-er"]').text()).toBe('—')
+
+    // Reset filters restores defaults
+    await wrapper.get('[data-testid="summary-reset-filters-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="filter-include-completed"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-testid="filter-include-aborted"]').element.checked).toBe(false)
+    expect(apiClient.getAdminProtocolsSummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeCompleted: true, includeAborted: false }),
+    )
+
     wrapper.unmount()
   })
 })

@@ -112,7 +112,7 @@ class ProtocolResponse(BaseModel):
     protocol_code: str
     session_code: str
     subject: SubjectResponse
-    status: Literal["completed"]
+    status: Literal["completed", "aborted"]
     status_label: str
     conditions: TestConditions
     measurements: list[TableMeasurement]
@@ -230,7 +230,7 @@ class ProtocolListItem(BaseModel):
 
     protocol_code: str
     session_code: str
-    status: Literal["completed"]
+    status: Literal["completed", "aborted"]
     status_label: str
     total_duration_ms: int
     total_errors: int
@@ -397,6 +397,9 @@ class AdminProtocolSummaryItem(BaseModel):
     display_name: str
     username: str | None = None
     is_archived: bool
+    status: Literal["completed", "aborted"] = "completed"
+    status_label: str = "Завершён"
+    tables_completed: int = 5
     t1_ms: int | None = None
     t2_ms: int | None = None
     t3_ms: int | None = None

@@ -357,18 +357,22 @@ export function getAdminProtocol(sessionCode) {
 
 /**
  * Загружает сводку сохранённых протоколов по всем пациентам и средние показатели по фильтру для психолога.
- * @param {{ subjectCode?: string, dateFrom?: string, dateTo?: string, includeArchived?: boolean, limit?: number, offset?: number }} [options]
+ * @param {{ subjectCode?: string, dateFrom?: string, dateTo?: string, includeArchived?: boolean, includeCompleted?: boolean, includeAborted?: boolean, limit?: number, offset?: number }} [options]
  */
 export function getAdminProtocolsSummary({
   subjectCode = '',
   dateFrom = '',
   dateTo = '',
   includeArchived = true,
+  includeCompleted = true,
+  includeAborted = false,
   limit = 50,
   offset = 0,
 } = {}) {
   const query = new URLSearchParams({
     include_archived: String(includeArchived),
+    include_completed: String(includeCompleted),
+    include_aborted: String(includeAborted),
     limit: String(limit),
     offset: String(offset),
   })
