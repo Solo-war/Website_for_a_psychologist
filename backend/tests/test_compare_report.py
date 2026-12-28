@@ -518,3 +518,51 @@ def test_admin_compare_report_endpoint_not_found_and_rejects_demo(client: TestCl
     )
     assert demo_resp.status_code == 404
     assert demo_resp.json()["error"]["code"] == "PROTOCOL_NOT_FOUND"
+
+
+def test_compare_report_aborted_vs_completed_does_not_mark_totals_better(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aborted = _make_protocol(
+        session_code="SCH-abort-cmp",
+        subject=Subject(
+            subject_code="SUBJ-ab",
+            display_name="Прерванный пациент",
+            is_demo=False,
+            is_archived=False,
+        ),
+        tested_at=datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc),
+        measurements=[],
+        total_duration_ms=0,
+        total_errors=0,
+        indices={"available": False, "er": None, "vr": None, "pu": None, "reason": "Прерван"},
+    )
+    aborted.status = "aborted"
+    completed = _make_protocol(
+        session_code="SCH-done-cmp",
+        subject=Subject(
+            subject_code="SUBJ-ok",
+            display_name="Завершённый пациент",
+            is_demo=False,
+            is_archived=False,
+        ),
+        tested_at=datetime(2026, 12, 2, 10, 0, 0, tzinfo=timezone.utc),
+        measurements=MEASUREMENTS_A,
+        total_duration_ms=117600,
+        total_errors=4,
+    )
+
+    drawn_strings: list[str] = []
+    original_draw = services_module.pdf_canvas.Canvas.drawString
+
+    def spy_draw(self, x, y, text, *args, **kwargs):
+        drawn_strings.append(str(text))
+        return original_draw(self, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(services_module.pdf_canvas.Canvas, "drawString", spy_draw)
+
+    pdf = services_module.generate_compare_protocol_report(aborted, completed)
+    assert pdf.startswith(b"%PDF")
+    assert any("Статус: Прерван | Прерван:" in s for s in drawn_strings)
+    assert not any("0.00 с [лучше]" in s for s in drawn_strings)
+    assert not any("0 [лучше]" in s for s in drawn_strings)

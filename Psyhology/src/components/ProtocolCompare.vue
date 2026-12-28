@@ -117,6 +117,8 @@ const rows = computed(() => {
   const aPu = a?.indices?.available ? asFiniteNumber(a.indices.pu) : null
   const bPu = b?.indices?.available ? asFiniteNumber(b.indices.pu) : null
 
+  const bothCompleted = a?.status === 'completed' && b?.status === 'completed'
+
   const result = [
     {
       key: 'total-duration',
@@ -124,7 +126,7 @@ const rows = computed(() => {
       label: 'Общее время',
       valA: formatSeconds(aTotal),
       valB: formatSeconds(bTotal),
-      betterSide: getBetterSideLower(aTotal, bTotal),
+      betterSide: bothCompleted ? getBetterSideLower(aTotal, bTotal) : null,
     },
     {
       key: 'total-errors',
@@ -132,7 +134,7 @@ const rows = computed(() => {
       label: 'Ошибки',
       valA: aErrors !== null ? String(aErrors) : '—',
       valB: bErrors !== null ? String(bErrors) : '—',
-      betterSide: getBetterSideLower(aErrors, bErrors),
+      betterSide: bothCompleted ? getBetterSideLower(aErrors, bErrors) : null,
     },
     {
       key: 'er',
@@ -259,7 +261,16 @@ const barRows = computed(() => {
           <tr>
             <th scope="col" class="th-label">Показатель</th>
             <th scope="col" class="th-protocol" data-testid="compare-header-a">
-              <div class="meta-badge meta-badge-a">Протокол A (ранний)</div>
+              <div class="meta-badge-row">
+                <span
+                  class="badge"
+                  :class="earlier.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                  data-testid="compare-status-a"
+                >
+                  {{ earlier.status_label || (earlier.status === 'aborted' ? 'Прерван' : 'Завершён') }}
+                </span>
+                <span class="meta-badge meta-badge-a">Протокол A (ранний)</span>
+              </div>
               <div
                 v-if="showSubjectMeta && (earlier.subject?.display_name || earlier.subject?.subject_code)"
                 class="meta-subject"
@@ -280,7 +291,16 @@ const barRows = computed(() => {
               </div>
             </th>
             <th scope="col" class="th-protocol" data-testid="compare-header-b">
-              <div class="meta-badge meta-badge-b">Протокол B (поздний)</div>
+              <div class="meta-badge-row">
+                <span
+                  class="badge"
+                  :class="later.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                  data-testid="compare-status-b"
+                >
+                  {{ later.status_label || (later.status === 'aborted' ? 'Прерван' : 'Завершён') }}
+                </span>
+                <span class="meta-badge meta-badge-b">Протокол B (поздний)</span>
+              </div>
               <div
                 v-if="showSubjectMeta && (later.subject?.display_name || later.subject?.subject_code)"
                 class="meta-subject"
@@ -461,10 +481,18 @@ const barRows = computed(() => {
   font-weight: 400;
 }
 
+.meta-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+}
+
 .meta-badge {
   font-size: 0.82rem;
   font-weight: 700;
-  margin-bottom: 0.35rem;
 }
 
 .meta-badge-a {

@@ -234,17 +234,6 @@ export function getSession(sessionCode) {
 }
 
 /**
- * Идемпотентно сохраняет завершённую сессию в историю протоколов (UC-03).
- * @param {string} sessionCode
- */
-export function saveProtocol(sessionCode) {
-  return request('/api/protocols', {
-    method: 'POST',
-    json: { session_code: sessionCode },
-  })
-}
-
-/**
  * Загружает краткий список сохранённых протоколов для авторизованного пациента (UC-04).
  * @param {{ limit?: number, offset?: number }} [options]
  */

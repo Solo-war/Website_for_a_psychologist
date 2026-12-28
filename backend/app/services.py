@@ -499,7 +499,8 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
     line(f"Код сессии: {protocol.session_code}")
     line(f"Код протокола: {protocol.protocol_code}")
     line(f"Статус: {STATUS_LABELS.get(protocol.status, protocol.status)}")
-    line(f"Завершён: {tested_at_str}")
+    finished_label = "Прерван" if protocol.status == "aborted" else "Завершён"
+    line(f"{finished_label}: {tested_at_str}")
     line(f"Сохранён: {saved_at_str}")
     y -= 3 * mm
 
@@ -546,6 +547,8 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
     section("Психофизиологические индексы (ЭР, ВР, ПУ)")
     indices = compute_indices(
         [TableMeasurement.model_validate(item) for item in sorted_measurements]
+        if protocol.status == "completed"
+        else []
     )
     if indices.available:
         line(f"ЭР (Эффективность работы): {indices.er} с")
@@ -721,8 +724,9 @@ def generate_compare_protocol_report(
             dy=4.8 * mm,
             size=8.5,
         )
+        finished_label = "Прерван" if protocol.status == "aborted" else "Завершён"
         line(
-            f"Статус: {status_label} | Завершён: {_format_utc(protocol.tested_at)}",
+            f"Статус: {status_label} | {finished_label}: {_format_utc(protocol.tested_at)}",
             dy=4.8 * mm,
             size=8.5,
         )
@@ -754,8 +758,16 @@ def generate_compare_protocol_report(
     # Сортируем замеры и пересчитываем индексы для каждого протокола
     sorted_a = sorted(ordered_a.measurements or [], key=lambda item: item.get("table_number", 0))
     sorted_b = sorted(ordered_b.measurements or [], key=lambda item: item.get("table_number", 0))
-    indices_a = compute_indices([TableMeasurement.model_validate(item) for item in sorted_a])
-    indices_b = compute_indices([TableMeasurement.model_validate(item) for item in sorted_b])
+    indices_a = compute_indices(
+        [TableMeasurement.model_validate(item) for item in sorted_a]
+        if ordered_a.status == "completed"
+        else []
+    )
+    indices_b = compute_indices(
+        [TableMeasurement.model_validate(item) for item in sorted_b]
+        if ordered_b.status == "completed"
+        else []
+    )
 
     by_table_a = {
         item.get("table_number"): item for item in sorted_a if item.get("table_number") is not None
@@ -775,18 +787,19 @@ def generate_compare_protocol_report(
     pu_a = _as_finite_number(indices_a.pu) if indices_a.available else None
     pu_b = _as_finite_number(indices_b.pu) if indices_b.available else None
 
+    both_completed = ordered_a.status == "completed" and ordered_b.status == "completed"
     rows: list[tuple[str, str, str, str | None]] = [
         (
             "Общее время",
             _format_seconds_metric(total_a),
             _format_seconds_metric(total_b),
-            _better_side_lower(total_a, total_b),
+            _better_side_lower(total_a, total_b) if both_completed else None,
         ),
         (
             "Ошибки",
             str(int(err_a)) if err_a is not None else "—",
             str(int(err_b)) if err_b is not None else "—",
-            _better_side_lower(err_a, err_b),
+            _better_side_lower(err_a, err_b) if both_completed else None,
         ),
         (
             "ЭР (эффективность работы)",

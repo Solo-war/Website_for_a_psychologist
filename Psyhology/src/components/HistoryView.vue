@@ -412,7 +412,7 @@ onMounted(() => {
                 </span>
               </div>
               <div class="protocol-sub-line">
-                <span>Таблиц: {{ item.tables_completed ?? 5 }}</span>
+                <span>Таблиц: {{ item.tables_completed ?? (item.status === 'aborted' ? 0 : 5) }}</span>
                 <span class="mono">Протокол: {{ item.protocol_code }}</span>
               </div>
             </div>
@@ -454,7 +454,7 @@ onMounted(() => {
                 </span>
               </div>
               <div class="protocol-sub-line">
-                <span>Таблиц: {{ item.tables_completed ?? 5 }}</span>
+                <span>Таблиц: {{ item.tables_completed ?? (item.status === 'aborted' ? 0 : 5) }}</span>
                 <span class="mono">Протокол: {{ item.protocol_code }}</span>
               </div>
             </div>

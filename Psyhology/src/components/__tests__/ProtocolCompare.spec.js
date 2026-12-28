@@ -310,4 +310,46 @@ describe('ProtocolCompare', () => {
     })
     expect(missingWrapper.find('[data-testid="compare-conditions-diff"]').exists()).toBe(false)
   })
+
+  it('shows status badges and does not highlight aborted totals/errors as better than completed', () => {
+    const aborted = makeProtocol({
+      session_code: 'SCH-aborted',
+      status: 'aborted',
+      status_label: 'Прерван',
+      tested_at: '2026-12-10T10:00:00Z',
+      measurements: [],
+      total_duration_ms: 0,
+      total_errors: 0,
+      indices: { available: false, er: null, vr: null, pu: null, reason: 'Прерван' },
+    })
+    const completed = makeProtocol({
+      session_code: 'SCH-completed',
+      status: 'completed',
+      status_label: 'Завершён',
+      tested_at: '2026-12-11T10:00:00Z',
+      total_duration_ms: 117600,
+      total_errors: 4,
+    })
+
+    const wrapper = mount(ProtocolCompare, { props: { protocolA: aborted, protocolB: completed } })
+
+    expect(wrapper.get('[data-testid="compare-status-a"]').text()).toBe('Прерван')
+    expect(wrapper.get('[data-testid="compare-status-a"]').classes()).toContain('badge-aborted')
+    expect(wrapper.get('[data-testid="compare-status-b"]').text()).toBe('Завершён')
+    expect(wrapper.get('[data-testid="compare-status-b"]').classes()).toContain('badge-completed')
+
+    expect(wrapper.get('[data-testid="compare-cell-a-total-duration"]').classes()).not.toContain(
+      'cell-better',
+    )
+    expect(wrapper.get('[data-testid="compare-cell-b-total-duration"]').classes()).not.toContain(
+      'cell-better',
+    )
+    expect(wrapper.get('[data-testid="compare-cell-a-total-errors"]').classes()).not.toContain(
+      'cell-better',
+    )
+    expect(wrapper.get('[data-testid="compare-cell-b-total-errors"]').classes()).not.toContain(
+      'cell-better',
+    )
+    expect(wrapper.get('[data-testid="compare-cell-a-er"]').text()).toContain('—')
+  })
 })

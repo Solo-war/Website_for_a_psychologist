@@ -262,6 +262,8 @@ function toggleCompareSelection(row) {
       display_name: row.display_name,
       subject_code: row.subject_code,
       tested_at: row.tested_at,
+      status: row.status || 'completed',
+      status_label: row.status_label || (row.status === 'aborted' ? 'Прерван' : 'Завершён'),
     },
   ]
 }
@@ -588,6 +590,12 @@ onMounted(() => {
                 <span class="compare-chip-text">
                   <strong>{{ item.display_name }}</strong>
                   <span class="mono">{{ item.protocol_code }}</span>
+                  <span
+                    class="badge"
+                    :class="item.status === 'aborted' ? 'badge-aborted' : 'badge-completed'"
+                  >
+                    {{ item.status_label }}
+                  </span>
                 </span>
                 <button
                   type="button"
