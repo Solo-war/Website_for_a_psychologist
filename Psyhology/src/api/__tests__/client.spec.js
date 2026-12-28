@@ -1,5 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { ApiError, getMe, getProtocols, getProtocolReport, login, recordTable, setUnauthorizedHandler } from '@/api/client'
+import {
+  ApiError,
+  getAdminCompareReport,
+  getMe,
+  getProtocols,
+  getProtocolReport,
+  login,
+  recordTable,
+  setUnauthorizedHandler,
+} from '@/api/client'
 
 afterEach(() => {
   setUnauthorizedHandler(null)
@@ -143,4 +152,57 @@ it('getProtocolReport wraps rejected fetch in ApiError with NETWORK_ERROR', asyn
     status: 0,
     code: 'NETWORK_ERROR',
   })
+})
+
+it('getAdminCompareReport calls compare report endpoint with encoded query params and pdf accept header', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response('%PDF-1.4', { status: 200 }))
+  vi.stubGlobal('fetch', fetch)
+
+  const response = await getAdminCompareReport('SCH/a 1', 'SCH&b=2')
+  expect(response).toBeInstanceOf(Response)
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/admin/protocols/compare/report?session_a=SCH%2Fa+1&session_b=SCH%26b%3D2',
+    expect.objectContaining({
+      method: 'GET',
+      credentials: 'same-origin',
+    }),
+  )
+  expect(new Headers(fetch.mock.calls.at(-1)[1].headers).get('Accept')).toBe('application/pdf')
+})
+
+it('getAdminCompareReport propagates backend errors and invokes unauthorizedHandler on 401', async () => {
+  const unauthorized = vi.fn()
+  setUnauthorizedHandler(unauthorized)
+
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: { code: 'VALIDATION_ERROR', message: 'Нельзя сравнить протокол сам с собой' },
+        }),
+        { status: 422 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Требуется вход' } }),
+        { status: 401 },
+      ),
+    )
+  vi.stubGlobal('fetch', fetch)
+
+  await expect(getAdminCompareReport('SCH-1', 'SCH-1')).rejects.toMatchObject({
+    name: 'ApiError',
+    status: 422,
+    code: 'VALIDATION_ERROR',
+    message: 'Нельзя сравнить протокол сам с собой',
+  })
+  expect(unauthorized).not.toHaveBeenCalled()
+
+  await expect(getAdminCompareReport('SCH-1', 'SCH-2')).rejects.toMatchObject({
+    name: 'ApiError',
+    status: 401,
+    code: 'UNAUTHENTICATED',
+  })
+  expect(unauthorized).toHaveBeenCalledTimes(1)
 })

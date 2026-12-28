@@ -376,6 +376,7 @@
 | GET | `/api/admin/patients/{subject_code}/protocols` | История пациента с `limit`, `offset` |
 | GET | `/api/admin/protocols/{session_code}` | Подробный протокол пациента |
 | GET | `/api/admin/protocols/{session_code}/report` | Выгрузка PDF-отчёта по протоколу (UC-11, `application/pdf`, `Cache-Control: no-store`, `Content-Disposition: attachment`) |
+| GET | `/api/admin/protocols/compare/report` | Единый PDF-отчёт сравнения двух протоколов (`session_a`, `session_b`; ошибки `401`, `403`, `404`, `422` при `session_a == session_b`) |
 | GET | `/api/admin/protocols/summary` | Сводка и средние по всей отфильтрованной выборке |
 
 Карточка выданных учётных данных пациента сохраняется при переключении вкладок психолога до её закрытия или выхода из кабинета.

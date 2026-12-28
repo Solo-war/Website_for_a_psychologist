@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
-from reportlab.lib.utils import ImageReader
+from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdf_canvas
@@ -563,6 +564,337 @@ def generate_protocol_report(protocol: SavedProtocol, subject: Subject) -> bytes
         img = ImageReader(fig_buf)
         c.drawImage(img, margin, y - 45 * mm, width=170 * mm, height=45 * mm)
         y -= 55 * mm
+
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf.read()
+
+
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def order_protocols_chronologically(
+    protocol_a: SavedProtocol,
+    protocol_b: SavedProtocol,
+) -> tuple[SavedProtocol, SavedProtocol]:
+    """Сортирует пару протоколов хронологически аналогично ProtocolCompare.vue."""
+
+    def _sort_key(protocol: SavedProtocol) -> tuple[datetime, datetime, str]:
+        return (
+            ensure_utc(protocol.tested_at) or _EPOCH_UTC,
+            ensure_utc(protocol.saved_at) or _EPOCH_UTC,
+            str(protocol.session_code or ""),
+        )
+
+    ordered = sorted([protocol_a, protocol_b], key=_sort_key)
+    return ordered[0], ordered[1]
+
+
+def _format_utc(dt: datetime | None) -> str:
+    utc_dt = ensure_utc(dt)
+    return f"{utc_dt.strftime('%d.%m.%Y %H:%M')} UTC" if utc_dt is not None else "—"
+
+
+def _as_finite_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    num = float(value)
+    return num if math.isfinite(num) else None
+
+
+def _better_side_lower(val_a: float | None, val_b: float | None) -> str | None:
+    if val_a is None or val_b is None or val_a == val_b:
+        return None
+    return "a" if val_a < val_b else "b"
+
+
+def _format_seconds_metric(value_ms: float | None) -> str:
+    return f"{value_ms / 1000.0:.2f} с" if value_ms is not None else "—"
+
+
+def _format_index_metric(value: float | None, unit: str = "") -> str:
+    if value is None:
+        return "—"
+    return f"{value:.2f} {unit}" if unit else f"{value:.2f}"
+
+
+def generate_compare_protocol_report(
+    protocol_a: SavedProtocol,
+    protocol_b: SavedProtocol,
+) -> bytes:
+    """Формирует единый сравнительный PDF-отчёт для двух сохранённых протоколов."""
+    ordered_a, ordered_b = order_protocols_chronologically(protocol_a, protocol_b)
+
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=A4)
+    width, height = A4
+    margin = 20 * mm
+    usable_width = width - 2 * margin
+    y = height - margin
+
+    def line(
+        text: str,
+        dy: float = 5.5 * mm,
+        size: float = 9,
+        bold: bool = False,
+        x: float = margin,
+        color: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None:
+        nonlocal y
+        c.setFont(_FONT_BOLD if bold else _FONT, size)
+        c.setFillColorRGB(*color)
+        c.drawString(x, y, text)
+        c.setFillColorRGB(0.0, 0.0, 0.0)
+        y -= dy
+
+    def wrapped_line(
+        text: str,
+        max_width: float = usable_width,
+        dy: float = 5.0 * mm,
+        size: float = 9,
+        bold: bool = False,
+    ) -> None:
+        nonlocal y
+        font_name = _FONT_BOLD if bold else _FONT
+        c.setFont(font_name, size)
+        c.setFillColorRGB(0.0, 0.0, 0.0)
+        parts: list[str] = []
+        for raw_line in simpleSplit(text, font_name, size, max_width) or [text]:
+            if pdfmetrics.stringWidth(raw_line, font_name, size) <= max_width:
+                parts.append(raw_line)
+                continue
+            chunk = ""
+            for ch in raw_line:
+                candidate = chunk + ch
+                if chunk and pdfmetrics.stringWidth(candidate, font_name, size) > max_width:
+                    parts.append(chunk)
+                    chunk = ch
+                else:
+                    chunk = candidate
+            if chunk:
+                parts.append(chunk)
+        if not parts:
+            parts = [text]
+        for part in parts:
+            if y < margin + 10 * mm:
+                c.showPage()
+                y = height - margin
+                c.setFont(font_name, size)
+            c.drawString(margin, y, part)
+            y -= dy
+
+    def section(title: str) -> None:
+        nonlocal y
+        c.setFont(_FONT_BOLD, 11)
+        c.setFillColorRGB(0.0, 0.0, 0.0)
+        c.drawString(margin, y, title)
+        y -= 5.5 * mm
+        c.setStrokeColorRGB(0.8, 0.8, 0.8)
+        c.line(margin, y, width - margin, y)
+        y -= 5 * mm
+
+    def protocol_block(label: str, protocol: SavedProtocol, accent: tuple[float, float, float]) -> None:
+        nonlocal y
+        subject = protocol.subject
+        display_name = subject.display_name if subject is not None else "—"
+        subject_code = subject.subject_code if subject is not None else "—"
+        status_label = STATUS_LABELS.get(protocol.status, protocol.status)
+        line(label, dy=5.2 * mm, size=9.5, bold=True, color=accent)
+        wrapped_line(f"Испытуемый: {display_name}", dy=4.8 * mm, size=9)
+        line(f"Код испытуемого: {subject_code}", dy=4.8 * mm, size=8.5)
+        line(
+            f"Код сессии: {protocol.session_code} | Код протокола: {protocol.protocol_code}",
+            dy=4.8 * mm,
+            size=8.5,
+        )
+        line(
+            f"Статус: {status_label} | Завершён: {_format_utc(protocol.tested_at)}",
+            dy=4.8 * mm,
+            size=8.5,
+        )
+        y -= 2.5 * mm
+
+    # Заголовок
+    c.setFont(_FONT_BOLD, 16)
+    c.setFillColorRGB(0.0, 0.0, 0.0)
+    c.drawString(margin, y, "Сравнительный отчёт «Таблицы Шульте»")
+    y -= 10 * mm
+
+    # Метаданные сравниваемых протоколов
+    section("Сравниваемые протоколы")
+    protocol_block("Протокол A (ранний)", ordered_a, (0.11, 0.31, 0.85))
+    protocol_block("Протокол B (поздний)", ordered_b, (0.02, 0.47, 0.34))
+
+    cond_a = ordered_a.conditions or {}
+    cond_b = ordered_b.conditions or {}
+    if cond_a != cond_b:
+        line(
+            "Примечание: условия прохождения протоколов различаются.",
+            dy=6 * mm,
+            size=9,
+            bold=True,
+            color=(0.57, 0.25, 0.05),
+        )
+    y -= 2 * mm
+
+    # Сортируем замеры и пересчитываем индексы для каждого протокола
+    sorted_a = sorted(ordered_a.measurements or [], key=lambda item: item.get("table_number", 0))
+    sorted_b = sorted(ordered_b.measurements or [], key=lambda item: item.get("table_number", 0))
+    indices_a = compute_indices([TableMeasurement.model_validate(item) for item in sorted_a])
+    indices_b = compute_indices([TableMeasurement.model_validate(item) for item in sorted_b])
+
+    by_table_a = {
+        item.get("table_number"): item for item in sorted_a if item.get("table_number") is not None
+    }
+    by_table_b = {
+        item.get("table_number"): item for item in sorted_b if item.get("table_number") is not None
+    }
+
+    total_a = _as_finite_number(ordered_a.total_duration_ms)
+    total_b = _as_finite_number(ordered_b.total_duration_ms)
+    err_a = _as_finite_number(ordered_a.total_errors)
+    err_b = _as_finite_number(ordered_b.total_errors)
+    er_a = _as_finite_number(indices_a.er) if indices_a.available else None
+    er_b = _as_finite_number(indices_b.er) if indices_b.available else None
+    vr_a = _as_finite_number(indices_a.vr) if indices_a.available else None
+    vr_b = _as_finite_number(indices_b.vr) if indices_b.available else None
+    pu_a = _as_finite_number(indices_a.pu) if indices_a.available else None
+    pu_b = _as_finite_number(indices_b.pu) if indices_b.available else None
+
+    rows: list[tuple[str, str, str, str | None]] = [
+        (
+            "Общее время",
+            _format_seconds_metric(total_a),
+            _format_seconds_metric(total_b),
+            _better_side_lower(total_a, total_b),
+        ),
+        (
+            "Ошибки",
+            str(int(err_a)) if err_a is not None else "—",
+            str(int(err_b)) if err_b is not None else "—",
+            _better_side_lower(err_a, err_b),
+        ),
+        (
+            "ЭР (эффективность работы)",
+            _format_index_metric(er_a, "с"),
+            _format_index_metric(er_b, "с"),
+            _better_side_lower(er_a, er_b),
+        ),
+        (
+            "ВР (врабатываемость)",
+            _format_index_metric(vr_a),
+            _format_index_metric(vr_b),
+            _better_side_lower(vr_a, vr_b),
+        ),
+        (
+            "ПУ (псих. устойчивость)",
+            _format_index_metric(pu_a),
+            _format_index_metric(pu_b),
+            _better_side_lower(pu_a, pu_b),
+        ),
+    ]
+
+    for table_num in range(1, 6):
+        d_a = _as_finite_number(by_table_a.get(table_num, {}).get("duration_ms"))
+        d_b = _as_finite_number(by_table_b.get(table_num, {}).get("duration_ms"))
+        rows.append(
+            (
+                f"Таблица {table_num}",
+                _format_seconds_metric(d_a),
+                _format_seconds_metric(d_b),
+                _better_side_lower(d_a, d_b),
+            )
+        )
+
+    # Таблица сравнения показателей
+    if y < margin + 80 * mm:
+        c.showPage()
+        y = height - margin
+    section("Сравнительная таблица показателей")
+    col_a_x = margin + 72 * mm
+    col_b_x = margin + 122 * mm
+    c.setFont(_FONT_BOLD, 9)
+    c.drawString(margin, y, "Показатель")
+    c.drawString(col_a_x, y, "Протокол A")
+    c.drawString(col_b_x, y, "Протокол B")
+    y -= 4.5 * mm
+    c.setStrokeColorRGB(0.8, 0.8, 0.8)
+    c.line(margin, y, width - margin, y)
+    y -= 4.5 * mm
+
+    for label, val_a, val_b, better in rows:
+        c.setFont(_FONT, 9)
+        c.setFillColorRGB(0.0, 0.0, 0.0)
+        c.drawString(margin, y, label)
+
+        text_a = f"{val_a} [лучше]" if better == "a" else val_a
+        c.setFont(_FONT_BOLD if better == "a" else _FONT, 9)
+        c.setFillColorRGB(*(0.09, 0.40, 0.20) if better == "a" else (0.0, 0.0, 0.0))
+        c.drawString(col_a_x, y, text_a)
+
+        text_b = f"{val_b} [лучше]" if better == "b" else val_b
+        c.setFont(_FONT_BOLD if better == "b" else _FONT, 9)
+        c.setFillColorRGB(*(0.09, 0.40, 0.20) if better == "b" else (0.0, 0.0, 0.0))
+        c.drawString(col_b_x, y, text_b)
+
+        c.setFillColorRGB(0.0, 0.0, 0.0)
+        y -= 5.8 * mm
+
+    y -= 4 * mm
+
+    # Парный график (удерживаем заголовок и график вместе; защищаемся от выхода за нижнее поле)
+    tables = [1, 2, 3, 4, 5]
+    raw_a = [_as_finite_number(by_table_a.get(t, {}).get("duration_ms")) for t in tables]
+    raw_b = [_as_finite_number(by_table_b.get(t, {}).get("duration_ms")) for t in tables]
+    has_chart_data = any(v is not None for v in raw_a) or any(v is not None for v in raw_b)
+
+    if has_chart_data and y < margin + 66 * mm:
+        c.showPage()
+        y = height - margin
+    elif not has_chart_data and y < margin + 20 * mm:
+        c.showPage()
+        y = height - margin
+
+    section("График времени по таблицам (A vs B)")
+    if has_chart_data:
+        durations_a = [(v / 1000.0) if v is not None else 0.0 for v in raw_a]
+        durations_b = [(v / 1000.0) if v is not None else 0.0 for v in raw_b]
+        positions = list(range(len(tables)))
+        bar_width = 0.36
+
+        fig_buf = io.BytesIO()
+        fig = Figure(figsize=(6.5, 2.6))
+        FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        ax.bar(
+            [p - bar_width / 2 for p in positions],
+            durations_a,
+            width=bar_width,
+            label="Протокол A",
+            color="#3b82f6",
+        )
+        ax.bar(
+            [p + bar_width / 2 for p in positions],
+            durations_b,
+            width=bar_width,
+            label="Протокол B",
+            color="#10b981",
+        )
+        ax.set_xticks(positions)
+        ax.set_xticklabels([str(t) for t in tables])
+        ax.set_xlabel("Таблица")
+        ax.set_ylabel("Время (с)")
+        ax.set_title("Время прохождения по таблицам (A vs B)")
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(fig_buf, format="png", dpi=150)
+        fig_buf.seek(0)
+        img = ImageReader(fig_buf)
+        c.drawImage(img, margin, y - 50 * mm, width=170 * mm, height=50 * mm)
+        y -= 56 * mm
+    else:
+        line("Данные по таблицам отсутствуют.", dy=5.5 * mm, size=9)
 
     c.showPage()
     c.save()

@@ -175,4 +175,139 @@ describe('ProtocolCompare', () => {
     expect(barFills).toHaveLength(10)
     expect(barFills.some((el) => el.attributes('style')?.includes('width: 100%'))).toBe(true)
   })
+
+  it('hides subject meta, report controls, and conditions notice by default', () => {
+    const wrapper = mount(ProtocolCompare, {
+      props: {
+        protocolA: makeProtocol({
+          session_code: 'SCH-1',
+          subject: { display_name: 'Иванов Иван', subject_code: 'SUBJ-1' },
+          conditions: { mode: 'classic', table_count: 5, grid_size: '5x5', font_size: 'normal', contrast: 'normal', show_timer: true, sound_on_error: false },
+        }),
+        protocolB: makeProtocol({
+          session_code: 'SCH-2',
+          tested_at: '2026-12-11T10:00:00Z',
+          subject: { display_name: 'Петров Пётр', subject_code: 'SUBJ-2' },
+          conditions: { mode: 'classic', table_count: 5, grid_size: '5x5', font_size: 'normal', contrast: 'normal', show_timer: true, sound_on_error: false },
+        }),
+      },
+    })
+
+    expect(wrapper.get('[data-testid="compare-header-a"]').text()).not.toContain('Иванов Иван')
+    expect(wrapper.get('[data-testid="compare-header-b"]').text()).not.toContain('Петров Пётр')
+    expect(wrapper.find('[data-testid="compare-report-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="compare-report-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="compare-conditions-diff"]').exists()).toBe(false)
+  })
+
+  it('renders subject display names and codes when showSubjectMeta is true', () => {
+    const earlier = makeProtocol({
+      session_code: 'SCH-1',
+      tested_at: '2026-12-10T10:00:00Z',
+      subject: { display_name: 'Иванов Иван', subject_code: 'SUBJ-001' },
+    })
+    const later = makeProtocol({
+      session_code: 'SCH-2',
+      tested_at: '2026-12-12T10:00:00Z',
+      subject: { display_name: 'Петров Пётр', subject_code: 'SUBJ-002' },
+    })
+
+    const wrapper = mount(ProtocolCompare, {
+      props: { protocolA: later, protocolB: earlier, showSubjectMeta: true },
+    })
+
+    const headerA = wrapper.get('[data-testid="compare-header-a"]').text()
+    const headerB = wrapper.get('[data-testid="compare-header-b"]').text()
+    expect(headerA).toContain('Иванов Иван')
+    expect(headerA).toContain('SUBJ-001')
+    expect(headerB).toContain('Петров Пётр')
+    expect(headerB).toContain('SUBJ-002')
+  })
+
+  it('handles missing subject fields gracefully when showSubjectMeta is true', () => {
+    const wrapper = mount(ProtocolCompare, {
+      props: {
+        protocolA: makeProtocol({ session_code: 'SCH-1', subject: undefined }),
+        protocolB: makeProtocol({
+          session_code: 'SCH-2',
+          tested_at: '2026-12-11T10:00:00Z',
+          subject: { display_name: 'Сидорова Анна' },
+        }),
+        showSubjectMeta: true,
+      },
+    })
+
+    expect(wrapper.get('[data-testid="compare-header-a"]').text()).not.toContain('undefined')
+    expect(wrapper.get('[data-testid="compare-header-b"]').text()).toContain('Сидорова Анна')
+  })
+
+  it('renders report button, emits download-report, reflects loading state, and shows reportError', async () => {
+    const wrapper = mount(ProtocolCompare, {
+      props: {
+        protocolA: makeProtocol({ session_code: 'SCH-1' }),
+        protocolB: makeProtocol({ session_code: 'SCH-2', tested_at: '2026-12-11T10:00:00Z' }),
+        canDownloadReport: true,
+      },
+    })
+
+    const btn = wrapper.get('[data-testid="compare-report-btn"]')
+    expect(btn.text()).toBe('Сформировать единый отчёт')
+    expect(btn.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="compare-report-error"]').exists()).toBe(false)
+
+    await btn.trigger('click')
+    expect(wrapper.emitted('download-report')).toHaveLength(1)
+
+    await wrapper.setProps({ isDownloadingReport: true, reportError: 'Не удалось сформировать PDF' })
+    expect(btn.text()).toBe('Формирование…')
+    expect(btn.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="compare-report-error"]').text()).toContain(
+      'Не удалось сформировать PDF',
+    )
+  })
+
+  it('shows non-blocking notice when any tracked condition differs and hides it when conditions match or are missing', () => {
+    const baseConditions = {
+      mode: 'classic',
+      table_count: 5,
+      grid_size: '5x5',
+      font_size: 'normal',
+      contrast: 'normal',
+      show_timer: true,
+      sound_on_error: false,
+    }
+
+    const diffWrapper = mount(ProtocolCompare, {
+      props: {
+        protocolA: makeProtocol({ session_code: 'SCH-1', conditions: baseConditions }),
+        protocolB: makeProtocol({
+          session_code: 'SCH-2',
+          tested_at: '2026-12-11T10:00:00Z',
+          conditions: { ...baseConditions, contrast: 'high' },
+        }),
+      },
+    })
+    expect(diffWrapper.find('[data-testid="compare-conditions-diff"]').exists()).toBe(true)
+    expect(diffWrapper.find('[data-testid="compare-row-total-duration"]').exists()).toBe(true)
+
+    const sameWrapper = mount(ProtocolCompare, {
+      props: {
+        protocolA: makeProtocol({ session_code: 'SCH-1', conditions: baseConditions }),
+        protocolB: makeProtocol({
+          session_code: 'SCH-2',
+          tested_at: '2026-12-11T10:00:00Z',
+          conditions: { ...baseConditions },
+        }),
+      },
+    })
+    expect(sameWrapper.find('[data-testid="compare-conditions-diff"]').exists()).toBe(false)
+
+    const missingWrapper = mount(ProtocolCompare, {
+      props: {
+        protocolA: makeProtocol({ session_code: 'SCH-1', conditions: baseConditions }),
+        protocolB: makeProtocol({ session_code: 'SCH-2', tested_at: '2026-12-11T10:00:00Z' }),
+      },
+    })
+    expect(missingWrapper.find('[data-testid="compare-conditions-diff"]').exists()).toBe(false)
+  })
 })

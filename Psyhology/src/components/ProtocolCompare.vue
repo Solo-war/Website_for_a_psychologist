@@ -11,9 +11,42 @@ const props = defineProps({
     type: Object,
     required: true,
   },
+  showSubjectMeta: {
+    type: Boolean,
+    default: false,
+  },
+  canDownloadReport: {
+    type: Boolean,
+    default: false,
+  },
+  isDownloadingReport: {
+    type: Boolean,
+    default: false,
+  },
+  reportError: {
+    type: String,
+    default: '',
+  },
 })
 
-const emit = defineEmits(['back'])
+const emit = defineEmits(['back', 'download-report'])
+
+const CONDITION_KEYS = [
+  'mode',
+  'table_count',
+  'grid_size',
+  'font_size',
+  'contrast',
+  'show_timer',
+  'sound_on_error',
+]
+
+const conditionsDiffer = computed(() => {
+  const condA = props.protocolA?.conditions
+  const condB = props.protocolB?.conditions
+  if (!condA || !condB) return false
+  return CONDITION_KEYS.some((key) => (condA[key] ?? null) !== (condB[key] ?? null))
+})
 
 function toTimestamp(value) {
   if (!value) return 0
@@ -184,6 +217,35 @@ const barRows = computed(() => {
         </button>
         <h2 class="compare-heading">Сравнение протоколов</h2>
       </div>
+      <div v-if="canDownloadReport" class="compare-header-actions">
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          data-testid="compare-report-btn"
+          :disabled="isDownloadingReport"
+          @click="emit('download-report')"
+        >
+          {{ isDownloadingReport ? 'Формирование…' : 'Сформировать единый отчёт' }}
+        </button>
+      </div>
+    </div>
+
+    <p
+      v-if="canDownloadReport && reportError"
+      class="compare-report-error"
+      role="alert"
+      data-testid="compare-report-error"
+    >
+      {{ reportError }}
+    </p>
+
+    <div
+      v-if="conditionsDiffer"
+      class="compare-notice"
+      role="note"
+      data-testid="compare-conditions-diff"
+    >
+      Условия проведения протоколов различаются — учитывайте это при интерпретации сравнения.
     </div>
 
     <div class="compare-table-wrap">
@@ -198,6 +260,17 @@ const barRows = computed(() => {
             <th scope="col" class="th-label">Показатель</th>
             <th scope="col" class="th-protocol" data-testid="compare-header-a">
               <div class="meta-badge meta-badge-a">Протокол A (ранний)</div>
+              <div
+                v-if="showSubjectMeta && (earlier.subject?.display_name || earlier.subject?.subject_code)"
+                class="meta-subject"
+              >
+                <span v-if="earlier.subject?.display_name" class="meta-subject-name">
+                  {{ earlier.subject.display_name }}
+                </span>
+                <span v-if="earlier.subject?.subject_code" class="mono code-chip">
+                  {{ earlier.subject.subject_code }}
+                </span>
+              </div>
               <div class="meta-codes">
                 <span class="mono code-chip">{{ earlier.session_code }}</span>
                 <span class="mono code-chip">{{ earlier.protocol_code }}</span>
@@ -208,6 +281,17 @@ const barRows = computed(() => {
             </th>
             <th scope="col" class="th-protocol" data-testid="compare-header-b">
               <div class="meta-badge meta-badge-b">Протокол B (поздний)</div>
+              <div
+                v-if="showSubjectMeta && (later.subject?.display_name || later.subject?.subject_code)"
+                class="meta-subject"
+              >
+                <span v-if="later.subject?.display_name" class="meta-subject-name">
+                  {{ later.subject.display_name }}
+                </span>
+                <span v-if="later.subject?.subject_code" class="mono code-chip">
+                  {{ later.subject.subject_code }}
+                </span>
+              </div>
               <div class="meta-codes">
                 <span class="mono code-chip">{{ later.session_code }}</span>
                 <span class="mono code-chip">{{ later.protocol_code }}</span>
@@ -278,8 +362,35 @@ const barRows = computed(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.compare-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.compare-report-error {
+  margin: 0;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background-color: #fee2e2;
+  color: #991b1b;
+  font-size: 0.88rem;
+}
+
+.compare-notice {
+  padding: 0.6rem 0.85rem;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  background-color: #fef3c7;
+  color: #92400e;
+  font-size: 0.88rem;
 }
 
 .compare-heading {
@@ -362,6 +473,20 @@ const barRows = computed(() => {
 
 .meta-badge-b {
   color: #047857;
+}
+
+.meta-subject {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.meta-subject-name {
+  font-size: 0.88rem;
+  font-weight: 600;
 }
 
 .meta-codes {

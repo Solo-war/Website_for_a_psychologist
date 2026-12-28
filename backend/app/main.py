@@ -66,10 +66,12 @@ from app.services import (
     compute_measurements_summary,
     create_test_session,
     ensure_utc,
+    generate_compare_protocol_report,
     generate_protocol_report,
     get_saved_protocol,
     get_test_session,
     list_subject_protocols,
+    order_protocols_chronologically,
     record_session_table,
     save_session_protocol,
     utcnow,
@@ -344,6 +346,35 @@ def patient_protocol_report(
     pdf_bytes = generate_protocol_report(protocol, current_user.subject)
     filename_utf8 = f"отчёт_{protocol.protocol_code}.pdf"
     filename_ascii = f"report_{protocol.protocol_code}.pdf"
+    encoded = quote(filename_utf8.encode("utf-8"))
+    return StreamingResponse(
+        iter([pdf_bytes]),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename_ascii}"; filename*=UTF-8\'\'{encoded}'
+        },
+    )
+
+
+@api_router.get("/admin/protocols/compare/report")
+def admin_compare_protocol_report(
+    session_a: str = Query(..., min_length=1, max_length=64),
+    session_b: str = Query(..., min_length=1, max_length=64),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    code_a = session_a.strip()
+    code_b = session_b.strip()
+    if not code_a or not code_b:
+        raise AppError(422, "VALIDATION_ERROR", "Укажите оба кода сессии для сравнения.")
+    if code_a == code_b:
+        raise AppError(422, "VALIDATION_ERROR", "Выберите два разных протокола для сравнения.")
+    protocol_a = get_admin_protocol(db, code_a)
+    protocol_b = get_admin_protocol(db, code_b)
+    ordered_a, ordered_b = order_protocols_chronologically(protocol_a, protocol_b)
+    pdf_bytes = generate_compare_protocol_report(ordered_a, ordered_b)
+    filename_utf8 = f"сравнение_{ordered_a.protocol_code}_{ordered_b.protocol_code}.pdf"
+    filename_ascii = f"compare_{ordered_a.protocol_code}_{ordered_b.protocol_code}.pdf"
     encoded = quote(filename_utf8.encode("utf-8"))
     return StreamingResponse(
         iter([pdf_bytes]),

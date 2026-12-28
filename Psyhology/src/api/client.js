@@ -403,3 +403,21 @@ export function getProtocolReport(sessionCode, isAdmin = false) {
   })
 }
 
+/**
+ * Запрашивает единый PDF-отчёт сравнения двух протоколов для администратора.
+ * @param {string} sessionA
+ * @param {string} sessionB
+ * @returns {Promise<Response>} HTTP-ответ с телом application/pdf
+ */
+export function getAdminCompareReport(sessionA, sessionB) {
+  const query = new URLSearchParams({
+    session_a: sessionA,
+    session_b: sessionB,
+  })
+  return request(`/api/admin/protocols/compare/report?${query.toString()}`, {
+    method: 'GET',
+    headers: { Accept: 'application/pdf' },
+    responseType: 'response',
+  })
+}
+

@@ -1,4 +1,4 @@
-import { getProtocolReport } from '@/api/client'
+import { getAdminCompareReport, getProtocolReport } from '@/api/client'
 
 /**
  * Извлекает имя скачиваемого файла из заголовка `Content-Disposition`,
@@ -39,19 +39,14 @@ function extractFilename(contentDisposition, fallbackFilename) {
 }
 
 /**
- * Загружает PDF-отчёт протокола и инициирует скачивание файла в браузере.
+ * Скачивает бинарный ответ как файл, извлекая имя из `Content-Disposition`.
  *
- * @param {{ sessionCode: string, isAdmin?: boolean, protocolCode?: string }} options
+ * @param {Response} response
+ * @param {string} fallbackFilename
  * @returns {Promise<void>}
  */
-export async function downloadProtocolReportPdf({
-  sessionCode,
-  isAdmin = false,
-  protocolCode = '',
-}) {
-  const response = await getProtocolReport(sessionCode, isAdmin)
+async function triggerBlobDownload(response, fallbackFilename) {
   const blob = await response.blob()
-  const fallbackFilename = `report_${protocolCode || sessionCode}.pdf`
   const contentDisposition = response.headers?.get?.('Content-Disposition') || ''
   const filename = extractFilename(contentDisposition, fallbackFilename)
 
@@ -66,4 +61,30 @@ export async function downloadProtocolReportPdf({
     anchor.remove()
     setTimeout(() => window.URL.revokeObjectURL(url), 1000)
   }
+}
+
+/**
+ * Загружает PDF-отчёт протокола и инициирует скачивание файла в браузере.
+ *
+ * @param {{ sessionCode: string, isAdmin?: boolean, protocolCode?: string }} options
+ * @returns {Promise<void>}
+ */
+export async function downloadProtocolReportPdf({
+  sessionCode,
+  isAdmin = false,
+  protocolCode = '',
+}) {
+  const response = await getProtocolReport(sessionCode, isAdmin)
+  await triggerBlobDownload(response, `report_${protocolCode || sessionCode}.pdf`)
+}
+
+/**
+ * Загружает единый PDF-отчёт сравнения двух протоколов и инициирует скачивание в браузере.
+ *
+ * @param {{ sessionA: string, sessionB: string }} options
+ * @returns {Promise<void>}
+ */
+export async function downloadCompareReportPdf({ sessionA, sessionB }) {
+  const response = await getAdminCompareReport(sessionA, sessionB)
+  await triggerBlobDownload(response, `compare_${sessionA}_${sessionB}.pdf`)
 }

@@ -5,9 +5,10 @@ import {
   getAdminProtocolsSummary,
   listAdminPatients,
 } from '@/api/client'
+import ProtocolCompare from '@/components/ProtocolCompare.vue'
 import ProtocolPagination from '@/components/ProtocolPagination.vue'
 import ProtocolSummary from '@/components/ProtocolSummary.vue'
-import { downloadProtocolReportPdf } from '@/utils/download'
+import { downloadCompareReportPdf, downloadProtocolReportPdf } from '@/utils/download'
 import { formatDateTime, formatSeconds } from '@/utils/format'
 
 const PAGE_LIMIT = 50
@@ -27,12 +28,20 @@ const dateRangeError = ref('')
 const summary = ref(null)
 let summaryRequestId = 0
 let detailRequestId = 0
+let compareRequestId = 0
 
 const selectedProtocol = ref(null)
 const isLoadingDetail = ref(false)
 const detailError = ref('')
 const loadingSessionCode = ref('')
 const isDownloadingReport = ref(false)
+
+const isCompareMode = ref(false)
+const selectedCompareItems = ref([])
+const comparedProtocols = ref(null)
+const isLoadingCompare = ref(false)
+const isDownloadingCompareReport = ref(false)
+const compareReportError = ref('')
 
 const averages = computed(() => summary.value?.averages || null)
 const items = computed(() => summary.value?.items || [])
@@ -174,8 +183,13 @@ function changePage(pageOffset) {
 }
 
 async function openProtocol(sessionCode) {
-  if (isLoadingDetail.value) return
+  if (isLoadingDetail.value || isLoadingCompare.value) return
   const requestId = ++detailRequestId
+  compareRequestId += 1
+  isLoadingCompare.value = false
+  comparedProtocols.value = null
+  isDownloadingCompareReport.value = false
+  compareReportError.value = ''
   isLoadingDetail.value = true
   loadingSessionCode.value = sessionCode
   detailError.value = ''
@@ -202,6 +216,110 @@ function closeProtocolDetail() {
   loadingSessionCode.value = ''
   isDownloadingReport.value = false
   detailError.value = ''
+}
+
+function isSelectedForCompare(sessionCode) {
+  return selectedCompareItems.value.some((item) => item.session_code === sessionCode)
+}
+
+function toggleCompareMode() {
+  if (isLoadingCompare.value) return
+  compareRequestId += 1
+  isCompareMode.value = !isCompareMode.value
+  selectedCompareItems.value = []
+  comparedProtocols.value = null
+  isLoadingCompare.value = false
+  isDownloadingCompareReport.value = false
+  compareReportError.value = ''
+  detailError.value = ''
+}
+
+function removeCompareItem(sessionCode) {
+  if (isLoadingCompare.value) return
+  selectedCompareItems.value = selectedCompareItems.value.filter(
+    (item) => item.session_code !== sessionCode,
+  )
+}
+
+function toggleCompareSelection(row) {
+  if (isLoadingCompare.value) return
+  if (isSelectedForCompare(row.session_code)) {
+    removeCompareItem(row.session_code)
+    return
+  }
+  if (selectedCompareItems.value.length >= 2) return
+  selectedCompareItems.value = [
+    ...selectedCompareItems.value,
+    {
+      session_code: row.session_code,
+      protocol_code: row.protocol_code,
+      display_name: row.display_name,
+      subject_code: row.subject_code,
+      tested_at: row.tested_at,
+    },
+  ]
+}
+
+async function runCompare() {
+  if (selectedCompareItems.value.length !== 2 || isLoadingCompare.value) return
+  const requestId = ++compareRequestId
+  const [itemA, itemB] = selectedCompareItems.value
+  detailRequestId += 1
+  selectedProtocol.value = null
+  isLoadingDetail.value = false
+  loadingSessionCode.value = ''
+  isDownloadingReport.value = false
+  isLoadingCompare.value = true
+  isDownloadingCompareReport.value = false
+  compareReportError.value = ''
+  detailError.value = ''
+
+  try {
+    const [protocolA, protocolB] = await Promise.all([
+      getAdminProtocol(itemA.session_code),
+      getAdminProtocol(itemB.session_code),
+    ])
+    if (requestId === compareRequestId) {
+      comparedProtocols.value = [protocolA, protocolB]
+    }
+  } catch (err) {
+    if (requestId === compareRequestId) {
+      detailError.value = err?.message || 'Не удалось загрузить протоколы для сравнения.'
+    }
+  } finally {
+    if (requestId === compareRequestId) {
+      isLoadingCompare.value = false
+    }
+  }
+}
+
+function closeCompare() {
+  compareRequestId += 1
+  comparedProtocols.value = null
+  isLoadingCompare.value = false
+  isDownloadingCompareReport.value = false
+  compareReportError.value = ''
+  detailError.value = ''
+}
+
+async function downloadCompareReport() {
+  if (!comparedProtocols.value || isDownloadingCompareReport.value) return
+  const requestId = compareRequestId
+  const sessionA = comparedProtocols.value[0].session_code
+  const sessionB = comparedProtocols.value[1].session_code
+  isDownloadingCompareReport.value = true
+  compareReportError.value = ''
+  try {
+    await downloadCompareReportPdf({ sessionA, sessionB })
+  } catch (err) {
+    if (requestId === compareRequestId) {
+      compareReportError.value = err?.message || 'Не удалось сформировать отчёт сравнения.'
+    }
+  } finally {
+    if (requestId === compareRequestId) {
+      isDownloadingCompareReport.value = false
+    }
+  }
 }
 
 async function downloadReport() {
@@ -235,8 +353,20 @@ onMounted(() => {
 
 <template>
   <div class="all-results-stack" data-testid="admin-all-results-view">
+    <ProtocolCompare
+      v-if="comparedProtocols"
+      :protocol-a="comparedProtocols[0]"
+      :protocol-b="comparedProtocols[1]"
+      :show-subject-meta="true"
+      :can-download-report="true"
+      :is-downloading-report="isDownloadingCompareReport"
+      :report-error="compareReportError"
+      @download-report="downloadCompareReport"
+      @back="closeCompare"
+    />
+
     <section
-      v-if="selectedProtocol"
+      v-else-if="selectedProtocol"
       class="card detail-card"
       data-testid="admin-all-protocol-detail"
     >
@@ -310,14 +440,25 @@ onMounted(() => {
               Сводка всех сохранённых протоколов с расчётом средних значений по выбранной выборке.
             </p>
           </div>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            :disabled="isLoading"
-            @click="loadSummary(false)"
-          >
-            Обновить
-          </button>
+          <div class="panel-header-actions">
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              data-testid="all-results-compare-toggle-btn"
+              :disabled="isLoadingCompare"
+              @click="toggleCompareMode"
+            >
+              {{ isCompareMode ? 'Отменить сравнение' : 'Сравнить' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              :disabled="isLoading"
+              @click="loadSummary(false)"
+            >
+              Обновить
+            </button>
+          </div>
         </div>
 
         <div
@@ -399,12 +540,71 @@ onMounted(() => {
           </div>
         </div>
 
+        <div v-if="isCompareMode" class="compare-bar" data-testid="compare-bar">
+          <div class="compare-bar-selection">
+            <span class="compare-count" data-testid="compare-selected-count">
+              Выбрано {{ selectedCompareItems.length }} из 2 протоколов
+            </span>
+            <div v-if="selectedCompareItems.length > 0" class="compare-chips">
+              <span
+                v-for="item in selectedCompareItems"
+                :key="item.session_code"
+                class="compare-chip"
+                :data-testid="`compare-chip-${item.session_code}`"
+              >
+                <span class="compare-chip-text">
+                  <strong>{{ item.display_name }}</strong>
+                  <span class="mono">{{ item.protocol_code }}</span>
+                </span>
+                <button
+                  type="button"
+                  class="compare-chip-remove"
+                  :aria-label="`Убрать ${item.display_name} ${item.protocol_code}`"
+                  :data-testid="`compare-remove-${item.session_code}`"
+                  :disabled="isLoadingCompare"
+                  @click="removeCompareItem(item.session_code)"
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+          </div>
+          <div class="compare-bar-actions">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              data-testid="compare-run-btn"
+              :disabled="selectedCompareItems.length !== 2 || isLoadingCompare"
+              @click="runCompare"
+            >
+              {{ isLoadingCompare ? 'Загрузка…' : 'Сравнить выбранные' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              data-testid="compare-cancel-btn"
+              :disabled="isLoadingCompare"
+              @click="toggleCompareMode"
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+
         <div v-if="dateRangeError" class="alert alert-warning" role="alert" data-testid="summary-date-error">
           <span>{{ dateRangeError }}</span>
         </div>
 
-        <div v-if="detailError" class="alert alert-error" role="alert">
+        <div
+          v-if="detailError"
+          class="alert alert-error"
+          role="alert"
+          data-testid="protocol-detail-error"
+        >
           <span>{{ detailError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="detailError = ''">
+            Скрыть
+          </button>
         </div>
       </section>
 
@@ -443,6 +643,7 @@ onMounted(() => {
             <table class="summary-table" data-testid="admin-summary-table">
               <thead>
                 <tr>
+                  <th v-if="isCompareMode" class="checkbox-col"></th>
                   <th>Дата (UTC)</th>
                   <th>Пациент</th>
                   <th>T₁</th>
@@ -459,7 +660,25 @@ onMounted(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in items" :key="row.protocol_code">
+                <tr
+                  v-for="row in items"
+                  :key="row.protocol_code"
+                  :class="{ 'row-selected': isCompareMode && isSelectedForCompare(row.session_code) }"
+                >
+                  <td v-if="isCompareMode" class="checkbox-col">
+                    <input
+                      type="checkbox"
+                      class="compare-checkbox"
+                      :data-testid="`summary-compare-checkbox-${row.session_code}`"
+                      :aria-label="`Выбрать ${row.display_name} ${row.protocol_code} для сравнения`"
+                      :checked="isSelectedForCompare(row.session_code)"
+                      :disabled="
+                        isLoadingCompare ||
+                        (!isSelectedForCompare(row.session_code) && selectedCompareItems.length >= 2)
+                      "
+                      @change="toggleCompareSelection(row)"
+                    />
+                  </td>
                   <td class="tabular-nums date-cell">{{ formatDateTime(row.tested_at, 'UTC') }}</td>
                   <td>
                     <div class="patient-cell">
@@ -485,7 +704,7 @@ onMounted(() => {
                       type="button"
                       class="btn btn-secondary btn-sm"
                       data-testid="summary-open-protocol-btn"
-                      :disabled="isLoadingDetail"
+                      :disabled="isLoadingDetail || isLoadingCompare"
                       @click="openProtocol(row.session_code)"
                     >
                       {{ isLoadingDetail && loadingSessionCode === row.session_code ? '…' : 'Протокол' }}
@@ -502,7 +721,7 @@ onMounted(() => {
           :offset="offset"
           :limit="PAGE_LIMIT"
           :total="total"
-          :disabled="isLoadingDetail"
+          :disabled="isLoadingDetail || isLoadingCompare"
           @change="changePage"
         />
       </section>
@@ -531,6 +750,107 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.panel-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.compare-bar-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.compare-count {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.compare-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.compare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.45rem 0.25rem 0.65rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  font-size: 0.82rem;
+}
+
+.compare-chip-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.compare-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.compare-chip-remove:hover:not(:disabled) {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.compare-chip-remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.compare-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.checkbox-col {
+  width: 2.5rem;
+  text-align: center;
+}
+
+.compare-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.summary-table tbody tr.row-selected td {
+  background-color: rgba(59, 130, 246, 0.06);
 }
 
 .panel-title {
